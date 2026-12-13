@@ -278,7 +278,7 @@ ros2 topic echo /joint_states        # positions (rad) + gripper effort (N·m)
 
 ### Digital twin
 
-`--digital-twin` replaces the arm server and the arm camera with `so101_sim.node`. It hosts the pipeline's own `So101ServerNode` on a simulated Feetech bus and renders the arm camera from the same physics, under the same controllers. The twin's physics is paced to the wall clock, like the real arm, and it does not publish `/clock`: every node keeps the wall-clock time the real arm runs on. Its extra service `/sim/reset_scene` puts the props back; the console's `r` key parks the arm through the controllers first, then calls it.
+`--digital-twin` replaces the arm server and the arm camera with `so101_sim.node`. It hosts the pipeline's own `So101ServerNode` on a simulated Feetech bus and renders the arm camera from the same physics, under the same controllers. The twin's physics is paced to the wall clock, like the real arm, and it does not publish `/clock`: every node keeps the wall-clock time the real arm runs on. Its extra service `/sim/reset_scene` puts the props back; the console's reset button and its `r` key park the arm through the controllers first, then call it.
 
 ## Repository layout
 
@@ -286,7 +286,10 @@ ros2 topic echo /joint_states        # positions (rad) + gripper effort (N·m)
 vvla-pipeline/
 ├── bootstrap.sh                  # one-shot setup into a uv venv at ./.venv
 ├── run_pipeline.sh               # entry point: starts camera + arm nodes, then the orchestrator
+├── run_sim_tests.sh              # automated tests: the NPU checks, then the stacks on the twin
+├── digital_twin_auto_testing.sh  # both test commands, one after the other, under one machine-wide lock
 ├── activate_venv.sh              # source it: ROS 2 + .venv + the NPU runtime environment
+├── pyproject.toml                # installs vla_pipeline into .venv, so the notebook kernel can import it
 ├── arm_calibrator/               # one-pose servo calibration (see its README)
 ├── so101_sim/                    # MuJoCo digital twin (arm, cameras, table scene, ROS 2 node),
 │                                 #   the SO-101 description and the ros2_control names (control.py)
@@ -305,6 +308,9 @@ vvla-pipeline/
 │   ├── calibrate_arm_camera.py   # arm camera intrinsics + mount on the gripper (pick_place IK)
 │   ├── compile_npu_models.{py,sh} # compile the YOLO ONNX for the NPU (SDK venv)
 │   ├── ensure_voice.sh           # Gemma 4 GGUF, audio projector, Silero, llama-server check
+│   ├── ensure_ros2_control.sh    # the ros2_control apt packages, the venv's path to ROS, the hardware plugin
+│   ├── link_ros_python.sh        # lets .venv import ROS 2 Jazzy's Python modules
+│   ├── dep_pins.sh               # the LeRobot and huggingface-hub versions bootstrap.sh installs
 │   ├── export_yolo26s_pose.py    # body-keypoint ONNX export
 │   ├── export_yolo26s_detect.py  # 80-class detection ONNX export
 │   ├── ryzen_ai_env.sh           # LD_LIBRARY_PATH for the VitisAI EP runtime
@@ -345,6 +351,7 @@ vvla-pipeline/
     └── utils/
         ├── config.py             # YAML loader, path resolution
         ├── npu_session.py        # shared VitisAI/CPU ONNX session factory
+        ├── aie_engines.py        # how many NPU AI Engines a run has reserved, and how many are working
         ├── gesture_map.py        # camera-frame → joint mapping (MimicMapper, One Euro filter)
         └── resource_monitor.py   # CPU/GPU/NPU power, VRAM, DRAM bandwidth
 ```
@@ -445,14 +452,17 @@ After the file exists, subsequent launches skip straight to startup.
 ./run_pipeline.sh --headless          # no OpenCV preview windows
 ```
 
-The script sources ROS 2 Jazzy, the venv and the Ryzen AI NPU environment (`scripts/ryzen_ai_env.sh`), runs first-time calibration if needed (foreground), starts the SO-101 server node, its ros2_control controllers **and both camera nodes** in the background (when `robot.use_ros2: true` / `cameras.*.use_ros2: true`), runs the orchestrator, and tears everything down on Ctrl-C — the arm always parks at the rest pose. With `robot.use_ros2: false` the orchestrator owns the bus itself (`BusOwnerArm`): one thread writes each goal and reads the servos every control tick. Equivalent ROS launch:
+The script sources ROS 2 Jazzy, the venv and the Ryzen AI NPU environment (`scripts/ryzen_ai_env.sh`), runs first-time calibration if needed (foreground), starts the SO-101 server node, its ros2_control controllers **and both camera nodes** in the background (when `robot.use_ros2: true` / `cameras.*.use_ros2: true`), runs the orchestrator, and tears everything down on Ctrl-C — the arm always parks at the rest pose. With `robot.use_ros2: false` the orchestrator owns the bus itself (`BusOwnerArm`): one thread writes each goal and reads the servos every control tick.
+
+The script starts `launch/strix_vla.launch.py` twice, once for the cameras and once for the arm, so a fault in the arm's launch does not end the cameras. The same by hand, each line in a terminal of its own after `source activate_venv.sh`:
 
 ```bash
-ros2 launch launch/strix_vla.launch.py            # cameras + arm server + controllers
-ros2 launch launch/strix_vla.launch.py dry_run:=true
-source scripts/ryzen_ai_env.sh                    # orchestrator terminal: NPU runtime for YOLO
-python -m vla_pipeline.main                       # orchestrator (own terminal)
+python -m so101_sim.stack --arm false --cameras true    # the camera nodes
+python -m so101_sim.stack --arm true --cameras false    # arm server + controllers; add --dry-run true or --digital-twin true
+python -m so101_sim.bringup pipeline                    # the orchestrator; takes the flags of run_pipeline.sh
 ```
+
+`so101_sim.stack` starts `ros2 launch` so that it stops on Ctrl-C. A plain `ros2 launch launch/strix_vla.launch.py` can stay running after Ctrl-C ([Automated tests](#automated-tests), "A launch stops on SIGINT").
 
 A resource-usage CSV (CPU %, RAPL package power, iGPU busy %/VRAM via `rocm-smi`, DRAM bandwidth via AMD perf events) is written to `logs/` on every run. [Compute placement](#compute-placement) lists which model runs on which device.
 
@@ -589,7 +599,7 @@ Most components are standalone modules with their own `__main__` self-test. Pick
 | Camera node | ROS 2 + webcam | `python -m vla_pipeline.vision.camera_node --role arm` |
 | Arm interface | no (`--dry-run`) / arm | `python -m vla_pipeline.robot.arm_interface --dry-run` |
 | Arm calibration | arm | `python -m vla_pipeline.robot.arm_interface --calibrate` |
-| ROS 2 server node + controllers | ROS 2 (arm optional) | `ros2 launch launch/strix_vla.launch.py cameras:=false dry_run:=true` |
+| ROS 2 server node + controllers | ROS 2 (arm optional) | `python -m so101_sim.stack --arm true --cameras false --dry-run true` |
 | ROS 2 client round-trip | ROS 2, the line above running | `python -m vla_pipeline.robot.robot_node --client-test` |
 | ROS 2 full-range motion | arm | `python -m vla_pipeline.robot.test_ros2_arm_motion` |
 | Gesture mimic | webcam | `python -m vla_pipeline.behaviors.gesture_mimic --dry-run` |
@@ -612,8 +622,10 @@ Two commands. A CI runner on a Ryzen AI machine runs both. On a Strix Halo the p
 
 ```bash
 cd workshop && ./run_notebooks.sh --test    # notebooks and the Instructor's corner
-./run_sim_tests.sh                          # NPU load order and the twin stacks
+./run_sim_tests.sh                          # the NPU checks and the twin stacks
 ```
+
+`./digital_twin_auto_testing.sh` runs the two one after the other under one machine-wide lock, so two test runs on one machine never overlap; `./digital_twin_auto_testing.sh sim [args]` and `./digital_twin_auto_testing.sh notebooks [args]` run one of them. Each run writes every stage's log, its exit status and how many NPU AI Engines were reserved and busy to `logs/twin-tests/<run id>/`. It does not start while a workshop Jupyter kernel is alive, because that kernel owns NPU sessions.
 
 `./run_notebooks.sh --test` does the setup [workshop/README.md](workshop/README.md) describes: the `.venv`, the Ryzen AI runtime, ROS 2, the `vvla-workshop` kernel, and the check of the Gemma files and `llama-server` (`scripts/ensure_voice.sh`). Then it runs the notebooks in `workshop/notebooks/`, in the README's order, and the README's Instructor's corner commands. A notebook that needs Gemma starts its own `llama-server`.
 
@@ -654,6 +666,9 @@ The same command also runs these checks. None of them speak a command.
 | Check | How it is checked |
 |---|---|
 | NPU load order | In a fresh process, the pipeline and the workshop build YOLO-detect and then YOLO-pose. Both sessions report `VitisAIExecutionProvider`. Without the YOLO caches, `VVLA_TEST_STRICT=1` fails those cases. |
+| Which model sizes the NPU | From the settings alone: YOLO-pose when both models are set to the NPU, YOLO-detect when YOLO-pose is set to the CPU. |
+| A stop during an NPU run | `run_session` holds a SIGINT until the session's run has returned, which is what a notebook's stop button needs. The pipeline switches that off, so Ctrl-C ends its process during a run. |
+| AI Engine count | `vla_pipeline/utils/aie_engines.py` on stored `xrt-smi` reports, without a device: the 6 x 8 tile grid of a Strix Halo is 32 AI Engines and 8 memory tiles, an empty report is no context, one context on the whole array and two on its halves are told apart, and an idle context counts as reserved and not as busy. |
 | Grasp geometry | Pipeline and workshop, for the ball and the bottle: the planned centre is within 5 mm of the object, the jaws stay clear on the way in, and the descent stays within 5 mm of vertical and 8 mm of the object. The bottle's two face gaps match within 4 mm. The ball's fixed finger is within 2 mm of `fixed_jaw_gap_m`. For a straight and a turned toothbrush, the descent clears it and the fixed finger then sits beside it. The close holds the object, eases to the hold limit before overload protection trips, and `holding()` tells a held object from empty jaws. |
 | Pickup scan | On both stacks' manipulation code: a settled frame is stored with the joints that took it. A clipped larger box loses to a usable smaller one. An ungraspable sighting, and one empty frame, do not end the sweep. The near sweep runs only when the high sweep stored nothing. An arm camera that delivers no frame ends the pick at the first pan, and the arm says the camera is offline. The ball's descent stays within 5 mm of vertical. A slipped grasp is solved again from a fresh fix. |
 | Kinematics | An arm-camera box is turned into a table position and compared with where the twin put the object. A box cut by the image edge gives no fix. IK round-trips, stays on the vertical through the descent, closes across a lying object's axis, and refuses an out-of-reach target. The grasp path is deterministic. The hand-eye solve recovers a known camera mount, and the default camera model projects like the twin. The camera counts as calibrated only when both the intrinsics and the pose on the gripper are set, which is exactly when the twin's model stops standing in. |

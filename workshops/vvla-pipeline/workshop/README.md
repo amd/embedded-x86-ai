@@ -15,8 +15,8 @@ and Silero are downloaded by `scripts/ensure_voice.sh`.
 
 ```
 notebooks/               phase 1 - read & run these first (each is self-contained)
-  01_ai_models/          NPU session factory - MediaPipe on CPU - Gemma 4 on iGPU
-  02_ros2/               camera nodes/clients - SO-101 server/client - Gemma intent node
+  01_ai_models/          NPU session factory - MediaPipe on CPU
+  02_ros2/               camera nodes/clients - SO-101 server/client - Gemma 4 on the iGPU as the intent node
   03_integration/        registry dispatch - the mimic composition - the live UI -
                          the digital twin (MuJoCo arm, cameras, grasp; live console over ROS 2)
 common/                  PROVIDED helpers (imaging, motion, ROS codecs, fixtures,

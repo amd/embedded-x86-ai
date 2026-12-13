@@ -58,10 +58,6 @@ gemma4-e4b-it:
 audio:
   sample_rate: 16000
   mic_device: null            # null = default input device (or index from `python -m sounddevice`)
-  silence_threshold: 0.015    # energy-VAD noise floor (RMS)
-  max_utterance_s: 12.0
-  wake_word: null             # e.g. "robot" - null disables wake-word gating
-  stop_key: q                 # press this key for an immediate safety stop (TTY only)
   startup_grace_s: 1.5        # ignore the microphone for this long after launch
   #noise_phrases: ["you", "thank you", "bye", "thanks for watching"]
 

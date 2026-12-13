@@ -164,7 +164,7 @@ Commands:
 """
 
 
-# Whisper reliably hallucinates a few stock phrases on silence/noise; with a
+# A speech-to-text model writes a few stock phrases on silence/noise; with a
 # grammar forcing every transcript into a valid command, a phantom utterance
 # would dispatch a real behavior. Drop these before they reach the LLM.
 DEFAULT_NOISE_PHRASES = (
@@ -203,7 +203,7 @@ def _normalize_transcript(text: str) -> str:
     return re.sub(r"[\s\.\,\!\?\"\'`]+$", "", (text or "").strip().lower()).strip()
 
 
-# Whisper's non-speech annotations: [BLANK_AUDIO], (sighs), *music*.
+# A speech-to-text model's non-speech annotations: [BLANK_AUDIO], (sighs), *music*.
 _NON_SPEECH_TAG = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*")
 
 

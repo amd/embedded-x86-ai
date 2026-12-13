@@ -30,8 +30,8 @@ from common.intents import CommandRegistry, Intent, ParsedCommand, command_from_
 
 RESET_LINE = "Reset. Arm parked, objects back on the table."
 # How long the microphone may take to open before the console falls back to
-# typing: it opened 0.18 s after the first start and 0.006 s after later ones
-# (common.speech logs it); a missing device reports its error at once.
+# typing: it opened 0.18 s after the first start and 0.006 s after later ones;
+# a missing device reports its error at once.
 MIC_OPEN_S = 1.0
 
 # True: run() also shows each command's record as JSON output, which the

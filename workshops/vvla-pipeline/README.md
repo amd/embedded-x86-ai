@@ -512,30 +512,25 @@ The microphone is listened to all the time, and its sound runs into a buffer. On
 6. **What follows from this.** In a quiet room a command comes one short pause (0.2 s) and one answer after its last word. A speaker who goes on at once gets the command while still talking. The first answer decides: a sentence Gemma hears wrong gives another command or none. Another voice in the room is voice to the detector: its talk is asked about too.
 7. **Typed commands and the warm-up.** `llama-server` runs with two places (`parallel: 2`), so a request about sound and a typed command do not wait for each other. A typed sentence ends its request at the command. One request is sent when the server has started, so the first command does not pay for the model reading in its instructions.
 
-Measured on a Strix Halo (Ryzen AI Max+ 395) with sentences of a synthetic voice played in real time through the listener and the real Gemma, from the last word of a sentence to its command. In the "now" rows the voice is recorded: sound files made once with LFM2.5-Audio-1.5B, Liquid AI's speech model, in `tests/sim/voice/` (under that model's license, which lies beside them), so the tests need no speech model and hear the same sound in every run:
+Measured on a Strix Halo (Ryzen AI Max+ 395) with sentences of a synthetic voice played in real time through the listener and the real Gemma, from the last word of a sentence to its command. The voice is recorded: sound files made once with LFM2.5-Audio-1.5B, Liquid AI's speech model, in `tests/sim/voice/` (under that model's license, which lies beside them), so the tests need no speech model and hear the same sound in every run. Asked to write down what it heard, Gemma wrote 53 of 60 clips of that voice as spoken (the other seven lack a plural "s").
 
-| Listener | Who talks | Commands delivered | min / middle / max |
-|---|---|---|---|
-| first: the last 6 s of sound sent every 2 s, the whole answer awaited | one speaker, 2.5 s of silence after each sentence | 5 of 5 | 0.87 / 2.01 / 2.22 s |
-| then: one request per sentence, sent after 0.3 s of silence | the same | 5 of 5 | 0.45 / 0.46 / 0.71 s |
-| now | one speaker, ten commands and two other sentences, one sentence every 10 s | 10 of 10; no command nobody spoke | 0.31 / 0.36 / 0.40 s |
-| now | one speaker who keeps talking: three commands among other sentences, 0.25 s between sentences | 3 of 3 | 0.28 / 0.31 / 0.38 s |
-| now | a command, and 0.04 s later the speaker goes on with another sentence | 1 of 1, while the speaker was still talking | 1.95 s |
-| now | "pick up", 0.8 s later "the ball", then "do not go home" | 1 of 1: nothing for "pick up" alone or for the negation | 0.41 s after "the ball" |
-| now | the same ten commands while a second voice talks at the same time, without a pause, 20 dB under the commands | 10 of 10; no command nobody spoke | 0.21 / 0.40 / 0.65 s |
+| Who talks | Commands delivered | min / middle / max |
+|---|---|---|
+| one speaker, ten commands and two other sentences, one sentence every 10 s | 10 of 10; no command nobody spoke | 0.31 / 0.36 / 0.40 s |
+| one speaker who keeps talking: three commands among other sentences, 0.25 s between sentences | 3 of 3 | 0.28 / 0.31 / 0.38 s |
+| a command, and 0.04 s later the speaker goes on with another sentence | 1 of 1, while the speaker was still talking | 1.95 s |
+| "pick up", 0.8 s later "the ball", then "do not go home" | 1 of 1: nothing for "pick up" alone or for the negation | 0.41 s after "the ball" |
+| the same ten commands while a second voice talks at the same time, without a pause, 20 dB under the commands | 10 of 10; no command nobody spoke | 0.21 / 0.40 / 0.65 s |
 
-The first two rows were measured with the voice the tests spoke with then, a rule-based synthesizer's, the second on 2026-11-25. The "now" rows are one run of `tests/sim/test_voice_live.py` on 2026-12-13. Today's listener needs no silence after a sentence: the speaker who keeps talking and the one who goes on at once get their commands while still talking. What it costs: the first answer decides, so a sentence Gemma hears wrong gives another command or none. With the recorded voice that did not happen in this run.
-
-The voice matters. With the earlier voice the listener, before the two cuts named in items 3 and 5 above were in it, delivered 9 of 10, 2 of 3 and 8 of 10 commands in the first, second and last of these tracks, with 5 commands nobody spoke beside the second voice. Asked to write down what it heard, Gemma wrote 33 of 60 clips of that voice as spoken ("pick up the mall" for "pick up the ball") and 53 of 60 of the recorded voice (the other seven lack a plural "s").
+The rows are one run of `tests/sim/test_voice_live.py` on 2026-12-13. The listener needs no silence after a sentence: the speaker who keeps talking and the one who goes on at once get their commands while still talking. What it costs: the first answer decides, so a sentence Gemma hears wrong gives another command or none. That did not happen in this run.
 
 Where the time goes, in the quiet room: Gemma was asked 0.17 to 0.21 s after the sentence's last word, which is `pause_ms`, and its call was complete 0.13 to 0.21 s after that.
 
 The second voice's talk is voice to the detector, so Gemma was asked about it all through the track: 409 requests, 359 of them answered `none`, and no delivery was a command nobody gave. `tests/sim/test_voice_live.py` plays these five tracks and prints the times. It gives a delivered command to a spoken sentence only when it is exactly that sentence's command and came between 1 s before and 10 s after the sentence's last word, and counts every other delivery as a command nobody spoke. In the half-command track Gemma was asked twice about sound that held "pick up" alone and wrote a pick command without an object each time, which is not delivered.
 
-Two more measurements, both on the same machine:
+While the digital twin renders on the same iGPU, a spoken clip's request takes 3 % longer up to the command: 0.227 s instead of 0.220 s (median), with the twin rendering its wrist, mount and 3-D views.
 
-- **A person at the microphone, with two talk shows playing beside it** (2026-11-25, with the listener of that day, which sent one request per sentence; the digital twin notebook running, the first 14 minutes, times from the `llama-server` log). Of 96 requests, 67 ended at the call, which is where a sentence without a command ends: 0.21 / 0.24 / 0.34 s (min / median / max). The 29 spoken commands were read to the end, words included, in 0.29 / 0.44 / 0.56 s. The person reported that the commands were understood over the other voices. The time from the end of a spoken sentence to its command was not logged in that session. The listener of today has not been measured with a person at a microphone.
-- **While the digital twin renders on the same iGPU.** A spoken clip's request takes 3 % longer up to the command: 0.227 s instead of 0.220 s (median), with the twin rendering its wrist, mount and 3-D views.
+The listener has not been measured with a person at a microphone.
 
 A spoken "stop robot" is a command Gemma returns like any other, so a stop takes the same time. "stop" alone does nothing.
 

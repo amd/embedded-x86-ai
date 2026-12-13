@@ -44,16 +44,6 @@ mediapipe:                          # fingers (pinch) - CPU
   min_tracking_confidence: 0.5
   roll_ti_full_px: 40.0
 
-audio:                              # microphone + voice-activity detection
-  mic_device: null                  # null = default input (or an index from `python -m sounddevice`)
-  silence_threshold: 0.015          # energy-VAD noise floor (RMS) when webrtcvad is missing
-  vad_aggressiveness: 2             # webrtcvad mode 0 (lenient) .. 3 (aggressive)
-  hangover_s: 1.2                   # silence that ends an utterance (keeps a short pause inside a command)
-  pre_roll_s: 0.3                   # audio kept from before speech onset
-  min_speech_s: 0.25                # reject clicks/coughs shorter than this
-  max_utterance_s: 12.0
-  startup_grace_s: 1.5              # ignore the mic's first noisy moments
-
 gemma4-e4b-it:                     # brain (intent) - Gemma 4 E4B audio on the iGPU
   server_bin: ../../third_party/llama.cpp/build/bin/llama-server
   model_gguf: ../../models/gemma-4-E4B-it/gemma-4-E4B-it-Q4_0.gguf

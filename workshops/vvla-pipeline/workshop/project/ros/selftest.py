@@ -417,7 +417,7 @@ def check_intent(rep: Reporter, cfg: dict) -> None:
             time.sleep(0.6)
             assert len(received) == n_intents, (
                 f"noise transcript published an intent: {received[-1]} - "
-                "Whisper's silence hallucinations must be dropped (is_noise)"
+                "a transcriber's silence hallucinations must be dropped (is_noise)"
             )
             assert (
                 len(calls) == before

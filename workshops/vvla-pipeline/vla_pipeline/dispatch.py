@@ -7,7 +7,7 @@
 
 """Transcript gauntlet + behavior dispatch loop, shared by ``main`` and tests.
 
-``Dispatcher.on_transcript`` is what the always-hot listener (Whisper) or
+``Dispatcher.on_transcript`` is what the always-hot listener or
 the ``--text-commands`` stdin loop calls for every utterance:
 
 1. startup grace window (the mic's first noisy moments are ignored);

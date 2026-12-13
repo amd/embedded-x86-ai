@@ -92,7 +92,7 @@ class IntentNode(Node):
         1. :func:`common.intents.is_stop` on the RAW text → publish
            ``{"command": "stop", "object": ""}`` immediately and return -
            no LLM round trip on the safety path.
-        2. :func:`common.intents.is_noise` → drop silently (Whisper's
+        2. :func:`common.intents.is_noise` → drop silently (a transcriber's
            silence hallucinations must not become robot commands).
         3. Otherwise ``self._parse(text)`` and publish the result via
            :meth:`publish_intent`.

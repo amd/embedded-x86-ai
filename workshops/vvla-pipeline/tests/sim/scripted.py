@@ -15,7 +15,7 @@ the behaviors, dispatcher and transports under test run unchanged:
 ``ScriptedMountCamera`` the mount camera: paced frames showing the scripted
                         person, plus the "signals" pane for the test video
 ``SimDetector``         YOLO ``ObjectDetector`` from the twin's segmentation
-``ScriptedTranscripts`` Whisper: timed utterances into the dispatcher
+``ScriptedTranscripts`` the listener: timed utterances into the dispatcher
 
 All timelines share one clock (``Clock``) started when the scenario starts.
 """

@@ -297,7 +297,7 @@ class TwinConsole:
         self.hands = ModelTap(hands, "process") if hands is not None else None
         self.detector = ModelTap(detector, "infer") if detector is not None else None
         self.view = view
-        self.transcribing = lambda: False  # replaced by the caller (e.g. MicListener)
+        self.transcribing = lambda: False  # replaced by the caller (VoiceCommands)
 
         self._log: deque[tuple[str, tuple]] = deque(maxlen=LOG_LINES)
         self._lock = threading.Lock()
@@ -309,7 +309,7 @@ class TwinConsole:
     # ------------------------------------------------------------ voice side
 
     def on_level(self, rms: float, speaking: bool) -> None:
-        """Microphone block level (``MicListener(on_level=...)``)."""
+        """Microphone block level (the voice session's ``on_level``)."""
         with self._lock:
             self._level, self._speaking, self._level_t = rms, speaking, time.monotonic()
 

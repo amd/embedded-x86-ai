@@ -18,7 +18,7 @@ What it checks, per component-3 TODO:
   handlers (and STOP deliberately is NOT - it's an interrupt, not a behavior).
 - **3.2 handle_transcript** - the safety gauntlet in order: the stop fast
   path (sets the stop event, bypasses the parser), the noise gate (drops
-  Whisper's silence hallucinations before the LLM), normal dispatch, the
+  a transcriber's silence hallucinations before the LLM), normal dispatch, the
   stop-event hygiene that keeps a stale stop from killing the next behavior,
   and a stop said while the LLM parses keeping that command from running.
 - **3.3 mimic_tick** - one camera frame → pose + hands → mapper → a full,

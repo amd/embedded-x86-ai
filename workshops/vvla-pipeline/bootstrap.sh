@@ -26,7 +26,7 @@
 #   3. Installs Python deps into the venv:
 #        - PyTorch ROCm wheels for the DETECTED arch (AMD repo)
 #        - LeRobot v0.6.0 from source, without its dependency set, plus the
-#          Feetech arm packages. MediaPipe, Whisper deps, etc.
+#          Feetech arm packages. MediaPipe and the rest of requirements.txt.
 #        - Ryzen AI onnxruntime (VitisAI EP) from $RYZEN_AI_WHEELS - installed
 #          LAST (section 4c) so nothing clobbers it; ROCm is never used for
 #          onnxruntime (llama.cpp + torch only)
@@ -122,7 +122,7 @@ warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
 # Pin the torch build just installed, and reject the NVIDIA CUDA stack.
-# optimum, lerobot, and ultralytics all depend on torch. Without this pin,
+# lerobot and ultralytics depend on torch. Without this pin,
 # uv installs the default PyPI wheel, which downloads nvidia-cublas,
 # nvidia-cudnn-cu13, cuda-toolkit, and the rest. nvidia-ml-py is not in
 # this list: ultralytics imports it, and it is a small Python binding,
@@ -441,8 +441,8 @@ source "${VENV_DIR}/bin/activate"
 # -----------------------------------------------------------------------------
 # 3. Python dependencies
 # -----------------------------------------------------------------------------
-# Install the ROCm (or CPU) torch BEFORE requirements.txt. optimum depends on
-# torch, and the default PyPI wheel is a CUDA build: resolving it downloads
+# Install the ROCm (or CPU) torch before any package that depends on it. The
+# default PyPI wheel is a CUDA build: resolving it downloads
 # nvidia-cublas, nvidia-cudnn-cu13, cuda-toolkit, and the rest of that stack.
 # Nothing on this AMD machine runs those libraries. The constraint file then
 # keeps lerobot and later installs from replacing the pinned wheel.
@@ -630,8 +630,8 @@ uv pip install --no-deps -e "${REPO_ROOT}" \
 # -----------------------------------------------------------------------------
 # yolo_pose_npu.py and the mediapipe demo open windows via cv2.imshow(), which
 # the *-headless* OpenCV wheels omit - at runtime they raise "The function is
-# not implemented. Rebuild the library with ... GTK+/Qt support". mediapipe,
-# ultralytics and optimum can each pull opencv-python-headless transitively, and
+# not implemented. Rebuild the library with ... GTK+/Qt support". mediapipe
+# and ultralytics can each pull opencv-python-headless transitively, and
 # every OpenCV variant unpacks into the SAME site-packages/cv2 directory (last
 # install wins), so a headless wheel installed later silently disables HighGUI.
 # Strip all variants and reinstall the GUI build LAST. opencv-contrib-python is

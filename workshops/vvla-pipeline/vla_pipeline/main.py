@@ -227,7 +227,7 @@ def is_stop(transcript: str) -> bool:
 # =============================================================================
 # Noise / hallucination gate
 # =============================================================================
-# Whisper, fed the first burst of room noise the moment the mic goes hot,
+# A speech-to-text model, fed the first burst of room noise the moment the mic goes hot,
 # reliably hallucinates a few stock phrases ("you", "thank you.", "Bye.",
 # subtitle credits, etc.). With the grammar forcing every transcript into one
 # valid command, such a phantom utterance used to dispatch a real behavior - the
@@ -290,7 +290,7 @@ def make_noise_gate(cfg: dict):
 
     def is_noise(text: str) -> bool:
         """Return True if text looks like noise/hallucination rather than a real command."""
-        # Whisper tags non-speech as "[BLANK_AUDIO]", "(sighs)", "*music*" - drop those.
+        # Speech-to-text models tag non-speech as "[BLANK_AUDIO]", "(sighs)", "*music*" - drop those.
         norm = _normalize_transcript(_NON_SPEECH_TAG.sub(" ", text or ""))
         if not norm:
             return True
@@ -374,7 +374,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     parser.add_argument(
         "--text-commands",
         action="store_true",
-        help="type commands instead of speaking (skips Whisper)",
+        help="type commands instead of speaking",
     )
     parser.add_argument("--dry-run", action="store_true", help="no robot hardware")
     parser.add_argument("--headless", action="store_true", help="no preview windows")
@@ -428,7 +428,7 @@ def main() -> None:
     llm = open_voice(cfg, device=args.device)
     # Ignore any transcript for a short grace window after launch - the mic goes
     # hot before the user is ready and the first frames are usually room noise
-    # that Whisper hallucinates into words. Voice ('stop' included) only starts
+    # that must not become a command. Voice ('stop' included) only starts
     # being honored once the window passes. Tunable via audio.startup_grace_s.
     # Typed commands have no mic, so they get no window.
     grace_s = 0.0 if args.text_commands else float((cfg.get("audio", {}) or {}).get("startup_grace_s", 1.5))

@@ -8,43 +8,49 @@
 """The one speech front end for the pipeline and the digital-twin notebook.
 
 ``voice_intent`` in ``config/pipeline.yaml`` is ``gemma4-e4b-it``. The
-microphone's sound is cut into utterances; each is sent to Gemma 4 on
-llama-server the moment the speaker has been silent for ``end_silence_ms``,
-one request per sentence. A command Gemma finds is reported twice: the call
-(command and object) the moment Gemma has written it, to ``on_text``; the
-words Gemma heard when the answer is complete, to ``on_heard``.
+microphone is read all the time into a buffer. Each time Gemma 4 on
+llama-server has finished one request it is asked about the newest
+``window_s`` seconds, as soon as they hold voice (Silero) no earlier window
+held (``vla_pipeline/audio/gemma_listen.py``). Nothing waits for the speaker
+to stop. A window is cut at the speaker's last pause, so that it does not end
+inside a sentence; what follows the cut is in the next window. Gemma writes
+the word "none", or the command and its object, a delimiter, and the words it
+heard; for "none" nothing is delivered. A command is delivered from the first answer that gives it; the same command
+from a window that overlaps that one is a repeat and is not delivered again.
+It is reported in two parts: the call (command and object) to ``on_text`` the
+moment Gemma has written the delimiter, then the words Gemma heard to
+``on_heard``.
 """
 
 from __future__ import annotations
 
-import dataclasses
-import io
 import json
 import logging
-import queue
 import threading
 import time
-import wave
 
-from vla_pipeline.audio.gemma_listen import FRAME_MS, OffsetRemover, Utterances, at_level, dbfs
+from vla_pipeline.audio.gemma_listen import (
+    FRAME_MS,
+    CommandFilter,
+    ContinuousBuffer,
+    OffsetRemover,
+    Window,
+    at_level,
+    dbfs,
+    foreground,
+    from_first_pause,
+    up_to_last_pause,
+    wav_of,
+)
 from vla_pipeline.llm.intents import Intent, ParsedCommand, keyword_parse
 from vla_pipeline.utils.config import resolve
 
 logger = logging.getLogger(__name__)
 
 VOICE_INTENTS = ("gemma4-e4b-it",)
-WAITING_UTTERANCES = 4  # utterances that may wait for Gemma; the oldest goes when one more arrives
-_STOP = None  # the sentinel that ends the request thread
-
-
-def _wav(pcm: bytes, sample_rate: int) -> bytes:
-    output = io.BytesIO()
-    with wave.open(output, "wb") as handle:
-        handle.setnchannels(1)
-        handle.setsampwidth(2)
-        handle.setframerate(sample_rate)
-        handle.writeframes(pcm)
-    return output.getvalue()
+# After this many requests in a row that failed, Gemma is not asked any more: a server that
+# is gone refuses every request at once, and every new piece of voice would start the next one.
+FAILURES_IN_A_ROW = 3
 
 
 class VoiceSession:
@@ -56,9 +62,10 @@ class VoiceSession:
         self.llm = llm
         self.error = error
         self.opened = threading.Event()
-        self.transcribing = False
+        self.transcribing = False  # Gemma is being asked about voice that has arrived
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._gemma_thread: threading.Thread | None = None
 
     def start(
         self, on_text, on_level=None, on_busy=None, on_drop=None, stop_check=None, on_heard=None,
@@ -66,10 +73,11 @@ class VoiceSession:
         """Begin listening.
 
         ``on_text`` receives a command as a JSON string the moment Gemma has written the call
-        (command and object); the words heard are still being written, so its ``heard`` is
-        empty. ``on_heard`` then receives those words when the answer is complete: once for
-        every command delivered, empty when Gemma made out none. Without ``on_heard`` the
-        request ends at the call.
+        (command and object) and its delimiter; its ``heard`` is empty. ``on_heard`` then
+        receives the words Gemma heard, when the answer is complete: once for every command
+        delivered, empty when the answer broke off before them. ``on_busy(True)`` is called
+        when Gemma begins to be asked about a piece of sound and ``on_busy(False)`` when it
+        has answered.
         """
         if self.error:
             self.opened.set()
@@ -83,10 +91,11 @@ class VoiceSession:
         return self
 
     def stop(self) -> None:
-        """Ask the microphone thread to exit and wait for it."""
+        """Ask the microphone thread to exit and wait for it and for the thread that talks to Gemma."""
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
+        for thread in (self._thread, self._gemma_thread):
+            if thread is not None:
+                thread.join(timeout=2.0)
 
     def close(self) -> None:
         """Stop the microphone and the language server this session started."""
@@ -100,26 +109,15 @@ class VoiceSession:
         g = self._gemma_cfg
         rate = int((self._cfg.get("audio") or {}).get("sample_rate", 16000))
         samples = rate * FRAME_MS // 1000
-        utterances = Utterances(
-            rate, float(g["window_s"]), int(g["end_silence_ms"]), int(g["pre_roll_ms"]), int(g["min_voice_ms"]),
+        # The microphone's newest sound, all the time, cut at the speaker's last pause.
+        pause_ms = int(g["pause_ms"])
+        sound = ContinuousBuffer(
+            rate, window_s=float(g["window_s"]), pause_ms=pause_ms, new_voice_ms=int(g["new_voice_ms"]),
+            end_at_pause=lambda pcm: up_to_last_pause(pcm, rate, pause_ms),
         )
+        # Used by the thread that asks Gemma only: it judges every answer, in the order asked.
+        calls = CommandFilter(always=(Intent.STOP.value,), none=Intent.UNKNOWN.value)
         offset = OffsetRemover(rate)
-        sent_peak, most_gain = float(g["sent_peak"]), float(g["most_gain"])
-        # Utterances that wait while Gemma answers an earlier one. Each is a sentence of its own,
-        # so they are kept; bounded, the oldest goes when one more arrives.
-        pending: queue.Queue = queue.Queue(maxsize=WAITING_UTTERANCES)
-
-        def put(item) -> None:
-            """Queue one item without blocking the microphone; when the queue is full the oldest goes."""
-            while True:
-                try:
-                    pending.put_nowait(item)
-                    return
-                except queue.Full:
-                    try:
-                        pending.get_nowait()
-                    except queue.Empty:
-                        pass
 
         try:
             vad = _Silero(str(resolve(g["vad_model"])), float(g["vad_threshold"]))
@@ -130,46 +128,71 @@ class VoiceSession:
             return
         threshold = float(g["min_dbfs"])
         max_age = float(g["max_age_s"])
+        gate_db, peak, most_gain = float(g["quiet_gate_db"]), float(g["sent_peak"]), float(g["most_gain"])
 
-        def worker() -> None:
-            while True:
-                utterance = pending.get()  # blocks on the next utterance or the stop sentinel
-                if utterance is _STOP:
+        def busy(now: bool) -> None:
+            if now == self.transcribing:
+                return
+            self.transcribing = now
+            if on_busy is not None:
+                on_busy(now)
+
+        def ask(window: Window) -> None:
+            """One request about ``window``. A command is delivered the moment Gemma has written its call."""
+            delivered = []
+
+            def call_written(call: ParsedCommand, seconds: float) -> None:
+                # Runs the moment the delimiter is written, before the words have been read.
+                verdict = calls.judge(call.intent.value, window)
+                if verdict != "command":
+                    # "repeat": a window that overlaps the one that delivered this command.
+                    logger.info("Gemma answered %r: %s, not delivered", call.intent.value, verdict)
                     return
-                if time.monotonic() - utterance.ended > max_age:
-                    continue
-                if on_busy is not None:
-                    on_busy(True)
-                self.transcribing = True
-                delivered = []  # the call of this utterance, when it holds a command
+                age = time.monotonic() - window.end
+                if age > max_age:
+                    logger.warning("Gemma's answer came %.1f s after its sound: not delivered", age)
+                    return
+                delivered.append(call)
+                logger.info(
+                    "Command %r %r %.2f s after the newest sound Gemma was asked about (the call %.2f s after asking)",
+                    call.intent.value, call.object_name or "", age, seconds,
+                )
+                on_text(json.dumps({"command": call.intent.value, "object": call.object_name or "", "heard": ""}))
 
-                def call_written(call: ParsedCommand, seconds: float) -> bool:
-                    # Runs inside the request, while Gemma still writes the words it heard.
-                    if call.intent is Intent.UNKNOWN:
-                        return False  # no command: its words are not read, the next utterance is asked sooner
-                    delivered.append(call)
-                    logger.info(
-                        "Command %r %s %.2f s after the end of the speech (request %.2f s to the call)",
-                        call.intent.value, call.params or "", time.monotonic() - utterance.spoke_until, seconds,
-                    )
-                    on_text(json.dumps({"command": call.intent.value, "object": call.object_name or "", "heard": ""}))
-                    return on_heard is not None  # the words are read only when someone shows them
-
-                words = ""
-                try:
-                    words = self.llm.parse_audio(_wav(utterance.pcm, rate), on_call=call_written).transcript
-                except Exception:
-                    logger.exception("Gemma audio request failed")
-                finally:
-                    self.transcribing = False
-                    if on_busy is not None:
-                        on_busy(False)
-                # Once for every command delivered, also when Gemma made out no words or the
-                # request failed after its call: a listener can wait for it.
+            words = ""
+            try:
+                # For this request alone: a window that begins inside speech is taken from the
+                # speaker's first pause on, quiet talk in the background is silenced, the level raised.
+                pcm = from_first_pause(window.pcm, rate, pause_ms)
+                clip = wav_of(at_level(foreground(pcm, rate, gate_db), peak, most_gain), rate)
+                words = self.llm.parse_audio(clip, on_call=call_written).transcript
+            finally:
+                # Once for every command delivered, also when the answer broke off after its
+                # call: a listener can wait for it.
                 if delivered and on_heard is not None:
                     on_heard(words)
 
-        threading.Thread(target=worker, daemon=True, name="gemma-audio").start()
+        def ask_gemma() -> None:
+            """One request at a time: the microphone's newest sound, whenever it holds new voice."""
+            failures = 0
+            while failures < FAILURES_IN_A_ROW:
+                window = sound.next_window()  # blocks until the microphone loop has fed new voice, or closes
+                if window is None:
+                    break
+                busy(True)
+                try:
+                    ask(window)
+                    failures = 0
+                except Exception:
+                    failures += 1
+                    logger.exception("Asking Gemma failed; this sound gives no command")
+                    if failures >= FAILURES_IN_A_ROW:
+                        logger.error("Gemma failed %d requests in a row: spoken commands are off", failures)
+                finally:
+                    busy(False)
+
+        self._gemma_thread = threading.Thread(target=ask_gemma, daemon=True, name="gemma")
+        self._gemma_thread.start()
         try:
             try:
                 # latency "low": the sound library's default for input is its "high" figure
@@ -190,7 +213,7 @@ class VoiceSession:
                     now = time.monotonic()
                     if overflow:
                         # Sound was lost between two reads: what was collected does not continue.
-                        utterances.clear()
+                        sound.reset()
                         vad.reset()
                         offset.reset()
                         continue
@@ -198,16 +221,13 @@ class VoiceSession:
                     pcm = offset.feed(bytes(buffer))
                     level = dbfs(pcm)
                     prob = vad.feed(pcm, rate)
-                    qualified = prob >= vad.threshold and level >= threshold
+                    voice = prob >= vad.threshold and level >= threshold
                     if on_level is not None:
-                        on_level(max(0.0, min(1.0, (level + 60) / 60)), qualified)
-                    # The frame that ends an utterance hands it over: it goes to Gemma now, raised
-                    # to a fixed level.
-                    utterance = utterances.feed(pcm, qualified, now)
-                    if utterance is not None:
-                        put(dataclasses.replace(utterance, pcm=at_level(utterance.pcm, sent_peak, most_gain)))
+                        on_level(max(0.0, min(1.0, (level + 60) / 60)), voice)
+                    sound.feed(pcm, voice, now)  # wakes the thread that asks Gemma when a piece is ready
         finally:
-            put(_STOP)  # the request thread ends after the request under way
+            # The thread that asks Gemma ends when the request it has under way is answered.
+            sound.close()
 
 
 class _Silero:

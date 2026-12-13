@@ -17,7 +17,7 @@ flowchart TB
         ARMCAM([Arm camera<br/>end effector]):::io
 
         SILERO["Silero VAD<br/>20 ms frames<br/>(CPU)"]:::cpu
-        HOP["Utterance<br/>sent when the speaker falls silent"]:::cpu
+        HOP["Microphone buffer<br/>each time Gemma has answered,<br/>the next piece of its newest sound<br/>that holds new voice goes to Gemma"]:::cpu
         POSE["YOLOv26s-pose<br/>17 body keypoints"]:::npu
         DETECT["YOLOv26s-detect<br/>80-class objects"]:::npu
         HANDS["MediaPipe Hands<br/>thumb/index pinch"]:::cpu
@@ -101,11 +101,11 @@ flowchart LR
     end
 
     EARS["👂 EARS<br/><b>Silero · CPU</b><br/>which frames are speech"]:::ear
-    BRAIN["🧠 BRAIN<br/><b>Gemma 4 E4B · iGPU</b><br/>speech and intent<br/>(one utterance, GBNF)"]:::brain
+    BRAIN["🧠 BRAIN<br/><b>Gemma 4 E4B · iGPU</b><br/>speech and intent<br/>(pieces of the newest sound, GBNF)"]:::brain
     EYES["👁 EYES<br/><b>YOLOv26s · NPU</b><br/>pose = where you are<br/>detect = what to grab"]:::eye
     TOUCH["✋ TOUCH<br/><b>Feedback gripper</b><br/>current + position stall<br/>+ camera verify"]:::touch
 
-    EARS ==>|"an utterance<br/>the moment you fall silent"| BRAIN
+    EARS ==>|"the newest sound,<br/>piece after piece"| BRAIN
     BRAIN ==>|"which behavior"| BODY
     EYES ==>|"stop at the first<br/>usable view"| BASE
     EYES ==>|"IK reach to the located object<br/>(shoulder/elbow/wrist)"| ELBOW
@@ -118,11 +118,11 @@ flowchart LR
     classDef touch fill:#f8cecc,stroke:#b85450,color:#000,font-size:14px;
 ```
 
-**Ears (Silero) → Brain (Gemma 4):** Silero on the CPU marks the 20 ms frames that are speech. They are collected into an utterance, which goes to Gemma 4 E4B on the iGPU the moment the person has been silent for 0.3 s. The grammar lets Gemma emit only the list `["<command>", "<object>", "<words heard>"]`, and the command is acted on as soon as Gemma has written it, before the words. **Eyes (YOLO) → the arm's aim and reach:** YOLO-pose finds *where you are* (drives `shoulder_pan` and the up/down reach for mimicry and handoff), while YOLO-detect finds *what to grab* (grounds "the ball" on a settled sweep, and one stored frame — the camera ray through the box's bottom meeting the table — gives the object's position for one IK reach). **Touch (gripper) → the jaws:** the feedback close loop senses contact through servo current and position stall, confirms with the arm camera, and keeps the goal a little past contact at `Torque_Limit` 500 while both fingers seat, then eases to `hold_torque_limit` for the carry — which is why a pen no longer slips.
+**Ears (Silero) → Brain (Gemma 4):** Silero on the CPU marks the 20 ms frames that are speech. The microphone's sound runs into a buffer all the time. Each time Gemma 4 E4B on the iGPU has answered, it is asked about the next piece of the buffer's newest 3 s, as soon as that holds voice no earlier piece held. A piece is cut at the speaker's last pause, so that it does not end inside a sentence; where someone keeps talking, nothing waits for the speaker to stop. The grammar lets Gemma write the word `none` (no command), or the one line `<command>[ <object>] | <words heard>`, and the command is acted on as soon as Gemma has written the `|`. **Eyes (YOLO) → the arm's aim and reach:** YOLO-pose finds *where you are* (drives `shoulder_pan` and the up/down reach for mimicry and handoff), while YOLO-detect finds *what to grab* (grounds "the ball" on a settled sweep, and one stored frame — the camera ray through the box's bottom meeting the table — gives the object's position for one IK reach). **Touch (gripper) → the jaws:** the feedback close loop senses contact through servo current and position stall, confirms with the arm camera, and keeps the goal a little past contact at `Torque_Limit` 500 while both fingers seat, then eases to `hold_torque_limit` for the carry — which is why a pen no longer slips.
 
 ## Voice commands → behaviors
 
-Gemma 4 is constrained by `config/intent.gbnf` so it can only emit the list `["<intent>", "<object words>", "<words heard>"]`. A spoken "stop robot" is Gemma's `stop` command; a typed one is matched as a keyword before Gemma is asked. Either interrupts the running behavior. "stop" alone is not a command.
+Gemma 4 is constrained by `config/intent.gbnf` so it can only write the word `none` (no command), or the one line `<intent>[ <object words>] | <words heard>`. A spoken "stop robot" is Gemma's `stop` command; a typed one is matched as a keyword before Gemma is asked. Either interrupts the running behavior. "stop" alone is not a command.
 
 | Say something like | Intent | What happens |
 |---|---|---|
@@ -163,7 +163,7 @@ The pipeline is powered by AI models that utilize every subsystem of the APU. Ea
 </thead>
 <tbody>
 <tr style="background-color: rgba(0, 0, 0, 0)"><td rowspan="2" valign="top" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: top; border: 1px solid rgba(128, 128, 128, 0.4)">Voice control</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Silero VAD</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">marks 20 ms frames that contain speech</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">ONNX Runtime</td></tr>
-<tr style="background-color: rgba(0, 0, 0, 0)"><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Gemma 4 E4B-IT (Q4_0)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">an utterance of audio → command</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">iGPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)"><code>llama.cpp</code> <code>llama-server</code> (HIP) and the audio projector</td></tr>
+<tr style="background-color: rgba(0, 0, 0, 0)"><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Gemma 4 E4B-IT (Q4_0)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">pieces of the microphone's newest sound → command, or nothing</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">iGPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)"><code>llama.cpp</code> <code>llama-server</code> (HIP) and the audio projector</td></tr>
 <tr style="background-color: rgba(0, 0, 0, 0)"><td rowspan="2" valign="top" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: top; border: 1px solid rgba(128, 128, 128, 0.4)">Gestures</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">YOLOv26s-pose</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">finds your body and wrist</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">NPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">ONNX Runtime, VitisAI EP</td></tr>
 <tr style="background-color: rgba(0, 0, 0, 0)"><td style="border: 1px solid rgba(128, 128, 128, 0.4)">MediaPipe Hands</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">detects the hand gesture (pinch, roll)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">MediaPipe Tasks</td></tr>
 <tr style="background-color: rgba(0, 0, 0, 0)"><td rowspan="2" valign="top" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: top; border: 1px solid rgba(128, 128, 128, 0.4)">Object localization</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">YOLOv26s-detect</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">finds the named object in the arm camera</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">NPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">ONNX Runtime, VitisAI EP</td></tr>
@@ -172,7 +172,7 @@ The pipeline is powered by AI models that utilize every subsystem of the APU. Ea
 </tbody>
 </table>
 
-An utterance goes to Gemma the moment the person falls silent. [Voice latency](#voice-latency) has the measured times; the samples are not denoised.
+Gemma is asked about the microphone's newest sound piece after piece, each time it has answered the piece before. [Voice latency](#voice-latency) has the measured times; the samples are not denoised.
 
 Every NPU session is built through one shared factory (`vla_pipeline/utils/npu_session.py`), and each model's `device:` is set in `config/pipeline.yaml`.
 
@@ -296,7 +296,7 @@ vvla-pipeline/
 ├── workshop/                     # the hands-on workshop, with its own copy of the behavior code (common/)
 ├── config/
 │   ├── pipeline.yaml             # all tunables (cameras, gemma4-e4b-it, gesture_mimic, pick_place, grip, …)
-│   ├── intent.gbnf               # GBNF grammar: the list [command, object, words heard]
+│   ├── intent.gbnf               # GBNF grammar: "none", or the line "command [object] | words heard"
 │   └── vaiep_config.json         # VitisAI compiler config for YOLO (BF16, VAIML)
 ├── launch/
 │   ├── strix_vla.launch.py       # cameras (mount+arm) + SO-101 server node (or the twin) + controllers
@@ -316,10 +316,10 @@ vvla-pipeline/
     ├── dispatch.py               # transcript checks, stop fast path, behavior dispatch loop
     ├── console.py                # twin console window (--digital-twin)
     ├── audio/
-    │   └── gemma_listen.py       # offset removal, the utterance cut, the level raise
+    │   └── gemma_listen.py       # offset removal, the microphone's buffer, the pieces of sound Gemma is asked about, the level
     ├── llm/
     │   ├── intents.py            # Intent enum, ParsedCommand, CommandRegistry, system prompt
-    │   ├── llama_intent.py       # llama-server lifecycle + Gemma audio and text parsing
+    │   ├── llama_intent.py       # llama-server lifecycle, the requests about sound and the typed requests
     │   └── voice.py              # the microphone thread; voice_intent gemma4-e4b-it
     ├── vision/
     │   ├── camera.py             # CameraClient (direct / ROS 2) per role
@@ -492,35 +492,47 @@ Kept: **YOLOv26s-pose on the NPU for the body + MediaPipe Hands on CPU for the p
 
 ## Voice latency
 
-A sentence is sent the moment it has ended, and its command is acted on the moment Gemma has written it.
+The microphone is listened to all the time, and its sound runs into a buffer. One thread asks Gemma, one request at a time: each time Gemma has answered, it is asked about the next piece of the buffer's newest sound, as soon as that holds voice no earlier piece held. Where someone keeps talking, nothing waits for the speaker to stop. A command is acted on the moment Gemma has written it. The buffer and what a piece holds are in `vla_pipeline/audio/gemma_listen.py`, the requests to `llama-server` in `vla_pipeline/llm/llama_intent.py`, and the two are joined in `vla_pipeline/llm/voice.py`.
 
-1. **The utterance.** A constant offset is first taken out of the microphone's samples (a built-in microphone was measured to deliver samples around +1028, which alone reads −30 dBFS). Silero marks each 20 ms frame as speech or not. An utterance starts at the first speech frame, with `pre_roll_ms` (300 ms) of the sound before it, and is sent on the frame that completes `end_silence_ms` (300 ms) of silence: one request per sentence. Gemma takes a whole clip, not sound as it comes, so the end of the speech is the earliest moment a sentence can be sent. An utterance is at most `window_s` (6 s) long; one with less than `min_voice_ms` (100 ms) of speech is dropped. It is raised to a fixed level before it is sent, because Gemma hears quiet sound worse.
-2. **The answer.** Gemma writes the list `["<command>", "<object>", "<words heard>"]`, and the client reads it as it is written. The command and the object come first: the behavior starts when they are complete, while Gemma still writes the words it heard. The words are shown when they arrive. An utterance that holds no command ends its request there. A typed sentence ends its request at the command too.
-3. **The warm-up.** One request is sent when the server has started, so the first spoken command does not pay for the model reading in its instructions.
+1. **The buffer.** A constant offset is first taken out of the microphone's samples (a built-in microphone was measured to deliver samples around +1028, which alone reads −30 dBFS). Silero, the voice detector, marks each 20 ms frame as voice or not. The buffer keeps the newest `window_s` (3 s) of sound. In a silent room nothing is asked.
+2. **When Gemma is asked.** As soon as Gemma has answered the request before and `new_voice_ms` (100 ms) of voice has arrived that no earlier piece held; less is a click and reaches nobody. Nothing waits for the speaker to stop, in a quiet room or beside other talk.
+3. **What a piece holds.** Of the newest 3 s, the sound up to the loud speaker's last pause that is already in it (`pause_ms` in a row that are more than 16 dB quieter than the loud speech). So a piece does not end inside a sentence, where Gemma would guess how the sentence goes on. The voice behind the cut is in the next piece, which goes out when more voice has arrived or 200 ms without voice have followed it: in a quiet room a sentence is asked about 0.2 s after its last word. While the buffer is not full yet (right after the microphone opens, or after sound was lost), the cut is made as if quiet had come before the buffer's first sound, so a sentence begun at once is not asked about in halves either. For the request, sound that begins inside speech is taken from the speaker's first pause on.
+4. **What is sent.** For each request alone, sound more than `quiet_gate_db` (8 dB) under the piece's loud speech is silenced (people talking in the background), and the piece is raised so that its loud samples are at `sent_peak` (half of full scale), by a factor of `most_gain` (20) at most: Gemma hears quiet sound worse. The request holds Gemma's instructions, one line of text and the clip.
+5. **The answer.** Gemma writes the word `none`, for which nothing is delivered, or the one line `<command>[ <object>] | <words heard>`, and the client reads it as it is written. The command and its object come first: the behavior starts when the `|` is in, while the words are still being written. A command is delivered from the first answer that gives it. The pieces overlap, so the next ones hold the same sentence again: the same command from a piece that overlaps the one that delivered it is a repeat and is not delivered again, so a sentence gives its command once. `stop` is delivered every time. An answer that comes more than `max_age_s` (10 s) after its sound delivers nothing.
+6. **What follows from this.** In a quiet room a command comes one short pause (0.2 s) and one answer after its last word. A speaker who goes on at once gets the command while still talking. The first answer decides: a sentence Gemma hears wrong gives another command or none. Another voice in the room is voice to the detector: its talk is asked about too.
+7. **Typed commands and the warm-up.** `llama-server` runs with two places (`parallel: 2`), so a request about sound and a typed command do not wait for each other. A typed sentence ends its request at the command. One request is sent when the server has started, so the first command does not pay for the model reading in its instructions.
 
-Measured on a Strix Halo (Ryzen AI Max+ 395) with sentences of a synthetic voice played in real time through the listener and the real Gemma, from the end of a sentence to its command:
+Measured on a Strix Halo (Ryzen AI Max+ 395) with sentences of a synthetic voice (espeak-ng) played in real time through the listener and the real Gemma, from the last word of a sentence to its command:
 
-| Listener | min / median / max |
-|---|---|
-| before: the last 6 s of sound sent every 2 s, the whole answer awaited | 0.87 / 2.01 / 2.22 s |
-| now: one utterance, the command acted on when written | 0.45 / 0.46 / 0.71 s |
+| Listener | Who talks | Commands delivered | min / middle / max |
+|---|---|---|---|
+| first: the last 6 s of sound sent every 2 s, the whole answer awaited | one speaker, 2.5 s of silence after each sentence | 5 of 5 | 0.87 / 2.01 / 2.22 s |
+| then: one request per sentence, sent after 0.3 s of silence | the same | 5 of 5 | 0.45 / 0.46 / 0.71 s |
+| now | one speaker, ten commands and two other sentences, one sentence every 10 s | 9 of 10; 1 command nobody spoke | 0.33 / 0.36 / 0.42 s |
+| now | one speaker who keeps talking: three commands among other sentences, 0.25 s between sentences | 2 of 3 | 0.31 / 0.38 / 0.38 s |
+| now | a command, and 0.04 s later the speaker goes on with another sentence | 1 of 1, while the speaker was still talking | 1.73 s |
+| now | the same ten commands while a second voice talks at the same time, without a pause, 20 dB under the commands | 8 of 10; 5 commands nobody spoke | 0.35 / 0.48 / 0.74 s |
 
-The second row was measured on 2026-11-25 with llama.cpp build 12720; an earlier build, 11548, gave 0.55 / 0.55 / 0.77 s for the same listener. Of the 0.46 s, 0.3 s is the end silence and 0.15 s is the request up to the command; the words heard follow 0.11 to 0.16 s later. The slowest of the six sentences is "pick up the ball", the first one and the only one with an object: its request takes 0.39 s to the command. Every command logs its own time: `Command 'home' 0.46 s after the end of the speech (request 0.15 s to the call)`. `tests/sim/test_voice_live.py` repeats the measurement.
+The second row was measured on 2026-11-25. The "now" rows are one run of `tests/sim/test_voice_live.py` on 2026-12-13. Today's listener needs no silence after a sentence: the speaker who keeps talking and the one who goes on at once get their commands while still talking. What it costs: the first answer decides. In the quiet room "show me your best dance moves" was heard as "show me your best dance" and answered `wave`; the same sentence typed is answered right. From the speaker who keeps talking, "pick up the ball" said 0.25 s after another sentence was answered `none`, in each of five runs.
+
+Where the time goes, in the quiet room: Gemma was asked 0.19 to 0.22 s after the sentence's last word, which is `pause_ms`, and its call was complete 0.13 to 0.20 s after that.
+
+Beside the second voice Gemma hears worse. The second voice's talk is voice to the detector, so Gemma was asked about it all through the track: 342 requests, 285 of them answered `none`. Five deliveries were commands nobody gave: `gesture_mimic` and `wave` while "show me your best dance moves" was said (its `dance` came after them), and `pick_place` three times with an object nobody named ("dispenser", "coffee", "marble"). "hold this pencil for me" and "grab the bottle and hand it to me" were not delivered. `tests/sim/test_voice_live.py` plays these four tracks and prints the times. It gives a delivered command to a spoken sentence only when it is exactly that sentence's command and came between 1 s before and 10 s after the sentence's last word, and counts every other delivery as a command nobody spoke. A fifth track of that file says "pick up", a gap, "the ball", then "do not go home". Gemma answers "pick up" alone with a pick command, which is delivered; the test declares this as a known failure.
 
 Two more measurements, both on the same machine:
 
-- **A person at the microphone, with two talk shows playing beside it** (2026-11-25, the digital twin notebook running, the first 14 minutes, times from the `llama-server` log). Of 96 requests, 67 ended at the call, which is where a sentence without a command ends: 0.21 / 0.24 / 0.34 s (min / median / max). The 29 spoken commands were read to the end, words included, in 0.29 / 0.44 / 0.56 s. The person reported that the commands were understood over the other voices. The time from the end of a spoken sentence to its command was not logged in that session.
+- **A person at the microphone, with two talk shows playing beside it** (2026-11-25, with the listener of that day, which sent one request per sentence; the digital twin notebook running, the first 14 minutes, times from the `llama-server` log). Of 96 requests, 67 ended at the call, which is where a sentence without a command ends: 0.21 / 0.24 / 0.34 s (min / median / max). The 29 spoken commands were read to the end, words included, in 0.29 / 0.44 / 0.56 s. The person reported that the commands were understood over the other voices. The time from the end of a spoken sentence to its command was not logged in that session. The listener of today has not been measured with a person at a microphone.
 - **While the digital twin renders on the same iGPU.** A spoken clip's request takes 3 % longer up to the command: 0.227 s instead of 0.220 s (median), with the twin rendering its wrist, mount and 3-D views.
 
 A spoken "stop robot" is a command Gemma returns like any other, so a stop takes the same time. "stop" alone does nothing.
 
 ### No denoiser
 
-An utterance is sent with the microphone's constant offset taken out and raised to a fixed level; nothing else is done to it. There is no noise-suppression stage. Google's audio guide for Gemma 4 specifies one channel, 16 kHz, float samples from −1 to 1, and a Fourier resample. It does not specify a denoiser ([Audio understanding](https://ai.google.dev/gemma/docs/capabilities/audio)).
+The sound is sent with the microphone's constant offset taken out, what is more than 8 dB under the piece's loud speech silenced, and the level raised to a fixed one; nothing else is done to it. There is no noise-suppression stage. Google's audio guide for Gemma 4 specifies one channel, 16 kHz, float samples from −1 to 1, and a Fourier resample. It does not specify a denoiser ([Audio understanding](https://ai.google.dev/gemma/docs/capabilities/audio)).
 
 A cleaner in front of this model is a poor trade. Gemma 4 E4B is weaker on noisy spontaneous speech than on clean read speech, and it inserts words when the audio is hard ([Open ASR write-up](https://twango.dev/writing/gemma4-asr-benchmark)). A 20-clip noisy-English set measured 7.6% word error ([TypeWhisper](https://typewhisper.github.io/typewhisper-benchmark/?model=crispasr%3Agemma4-e4b-it-q8_0&view=model)). MetricGAN raised the error for Whisper, Parakeet, and Gemini on every noise condition tried, including clips that were already clean ([When De-noising Hurts](https://arxiv.org/html/2512.17562)). SAM-Audio separation raised the signal-to-noise ratio and still raised Whisper's word error ([When Audio Separation Hurts](https://arxiv.org/html/2603.04710v2)). On large audio-language models, ordinary denoisers sometimes made the internal noise measure worse ([SEE](https://arxiv.org/html/2601.07331)). The enhancer invents a spectrum the encoder was not trained on, and the language model then guesses the missing words.
 
-A tradeshow floor is another person talking. Silero treats that as speech and passes it. Separating one voice out of a crowd is the approach those measurements found raised error. A mild steady-noise suppressor (RNNoise or DeepFilterNet, gain only where speech is absent) is a later experiment for a fan louder than the visitors, scored by whether the command intent still matches. It is not this path. The NPU overlay is unrelated: Gemma's audio encoder runs on the iGPU through `llama-server`.
+A tradeshow floor is another person talking. Silero treats that as speech and passes it. Separating one voice out of a crowd is the approach those measurements found raised error. The listener does one thing about the other voice: in each request, sound more than 8 dB under the piece's loud speech is silenced (`quiet_gate_db`). Talk louder than that goes to Gemma like the speaker's; Gemma answers most of it with `none`, and some of it with a command nobody gave ([Voice latency](#voice-latency) has the counts). A mild steady-noise suppressor (RNNoise or DeepFilterNet, gain only where speech is absent) is a later experiment for a fan louder than the visitors, scored by whether the command intent still matches. It is not this path. The NPU overlay is unrelated: Gemma's audio encoder runs on the iGPU through `llama-server`.
 
 ## Voice pick-and-place
 
@@ -593,7 +605,7 @@ inferences/sec** (or Idle) over every window - the consolidated cousin of
 
 ## Automated tests
 
-Two commands. A CI runner on a Ryzen AI machine runs both. On a Strix Halo the pair takes about 20 minutes.
+Two commands. A CI runner on a Ryzen AI machine runs both. On a Strix Halo the pair takes about 25 minutes.
 
 ```bash
 cd workshop && ./run_notebooks.sh --test    # notebooks and the Instructor's corner
@@ -604,7 +616,7 @@ cd workshop && ./run_notebooks.sh --test    # notebooks and the Instructor's cor
 
 `./run_sim_tests.sh` uses the same `.venv`, Ryzen AI runtime, and ROS 2. It runs `pytest tests/npu`, then `pytest tests/sim -m "sim and not docs"`. Arguments after the command go to the twin tests only. It does not start Jupyter (the one `llama-server` in it is the one `tests/sim/test_voice_live.py` starts for itself), and it does not run the tests marked `docs` (the notebooks, the Instructor's corner, and the notebook console). Those belong to `./run_notebooks.sh --test`, which stands in a generated frame for the webcam and a scripted person for pose. The notebook reads that frame in this process. It does not open `/dev/video0` or wait on `/cameras/mount/image_raw`. A notebook under test has no microphone (opening one fails, as on a machine without one) and asks Gemma on a free port of its own, so it neither hears the room nor shares a `llama-server` with a notebook open on the same machine. One test speaks to the notebook: in `tests/sim/test_twin_notebook_voice.py` the kernel's microphone plays a synthetic voice in real time. It answers the notebook's "say one command" cell, then says to the console, one after the other, "give me a wave", a question, "pick up the ball", "open your hand" and "go home". Each command must run when its turn comes (the arm waves, the ball is held up, then let go, the arm is at rest), and the question must run nothing.
 
-In `./run_sim_tests.sh` spoken commands are injected as text, except in `tests/sim/test_voice_live.py`: there a stand-in microphone plays six sentences of a synthetic voice (espeak-ng, `libespeak-ng1`) in real time through the real listener, and a `llama-server` the test starts answers them with the real Gemma. The same file asks the real Gemma the typed stop sentences: "stop robot" in four forms must stop, and "stop", "halt", "freeze", "stop it", "abort" and "stop talking" must do nothing. The operator's pose and hands are scripted. The arm camera is read by YOLO on the NPU (`--sim-eyes seg` substitutes the twin's segmentation boxes). The twin stands in for the arm and its camera, and its rendering runs on the iGPU. No arm, camera, or microphone has to be attached. The ROS cases run headless on a private ROS domain, and the exit code is the result.
+In `./run_sim_tests.sh` spoken commands are injected as text, except in `tests/sim/test_voice_live.py`: there a stand-in microphone plays a synthetic voice (espeak-ng, `libespeak-ng1`) in real time through the real listener, and a `llama-server` the test starts answers with the real Gemma. Five tracks are played: twelve sentences in a quiet room, one every 10 s, ten of them commands; a speaker who keeps talking, with three commands among other sentences and 0.25 s between sentences; a command after which the speaker goes on at once; half a command, a gap and its other half, then a sentence that says not to do something; and the same twelve sentences while a second synthetic voice talks at the same time without a pause, 20 dB under the commands. A delivered command counts for a sentence only when it is exactly that sentence's command and came between 1 s before and 10 s after the sentence's last word; every other delivery is printed as a command nobody spoke. The floors are stated beside each track in the test file, with what was measured ([Voice latency](#voice-latency)). In the quiet room "stop robot" and at least 8 of the 10 commands must be delivered, in the order spoken, none later than 3.5 s after its last word. The talking speaker must get "stop robot" and at least 2 of the 3 commands, each before the speaker's next sentence is over. The speaker who goes on at once must get the one command, once, before the last word. Beside the second voice "stop robot" and at least 8 of the 10 commands must be delivered, at most 5 commands nobody spoke, none later than 3.5 s after its last word, and Gemma must have been asked in every gap between the speaker's sentences. In every track a command must be delivered before Gemma has finished writing the words it heard. The half-command track is a declared known failure: Gemma answers "pick up" alone with a pick command. One more test asks about a single clip without the listener: a command's clip must give its call before the words, and a question's clip no command. The same file asks the real Gemma the parser's fifteen typed sentences and the typed stop sentences: "stop robot" in four forms must stop, and "stop", "halt", "freeze", "stop it", "abort" and "stop talking" must do nothing. The operator's pose and hands are scripted. The arm camera is read by YOLO on the NPU (`--sim-eyes seg` substitutes the twin's segmentation boxes). The twin stands in for the arm and its camera, and its rendering runs on the iGPU. No arm, camera, or microphone has to be attached. The ROS cases run headless on a private ROS domain, and the exit code is the result.
 
 Spoken commands, and how each one is checked. A cell is blank when that stack does not run the case. "Parks at rest" means the body joints finish within 4° of the rest pose.
 
@@ -665,7 +677,7 @@ Arguments after `./run_sim_tests.sh` select twin tests, for example `./run_sim_t
 
 All tunables live in `config/pipeline.yaml`:
 
-- **gemma4-e4b-it** — GGUF, audio projector, Silero path, the utterance cut (`end_silence_ms` 300, `pre_roll_ms` 300, `window_s` 6, `min_voice_ms` 100, `min_dbfs` −60), the level an utterance is sent at (`sent_peak`, `most_gain`), `llama-server` port 8082, GPU layers, ctx size, GBNF path, `hsa_override_gfx_version`
+- **gemma4-e4b-it** — GGUF, audio projector, Silero path, the listening (`window_s` 3, `pause_ms` 200, `new_voice_ms` 100, `min_dbfs` −60, `vad_threshold` 0.5), what is sent (`quiet_gate_db` 8, `sent_peak`, `most_gain`), how old an answer may be (`max_age_s` 10), `llama-server` port 8082, its two places (`parallel` 2), GPU layers, ctx size, GBNF path, `hsa_override_gfx_version`
 - **audio** — sample rate (16 kHz) and which microphone
 - **yolo_pose / yolo_detect / mediapipe** — confidence thresholds, cache keys, hand-roll cue threshold
 - **cameras** — per-role (`mount` / `arm`) device, resolution, fps, rotation, `use_ros2`, topic; legacy single `camera:` kept for one-cam dev machines
@@ -676,7 +688,7 @@ All tunables live in `config/pipeline.yaml`:
 ## Architecture notes
 
 - **Transport-agnostic behaviors.** Behaviors only ever talk to the `ArmClient` ABC and the `CameraClient` ABC. The same behavior code runs over ROS 2 (`Ros2ArmClient` → the ros2_control controllers → `So101ServerNode`, which exclusively owns the Feetech bus), direct serial (`DirectArm` → LeRobot `SO101Follower`, owned by a thread of the orchestrator), the digital twin (`SimArmClient`), or `DryRunArm` for development; cameras likewise over ROS 2 topics or direct V4L2. A move ends when the arm's owner reports it over (the trajectory controller's result, or the servos' `Moving` flags), and the loops that sample the arm wait for the owner's next state.
-- **Grammar-constrained intent.** llama.cpp's GBNF support means Gemma physically cannot emit anything but the list `["<command>", "<object>", "<words heard>"]`, with one of the ten commands (`gesture_mimic`, `fetch_block`, `pick_place`, `dance`, `grip`, `release`, `wave`, `home`, `stop`, `unknown`) first.
+- **Grammar-constrained intent.** llama.cpp's GBNF support means Gemma physically cannot write anything but the word `none`, or the one line `<command>[ <object>] | <words heard>`, with one of the nine commands (`gesture_mimic`, `fetch_block`, `pick_place`, `dance`, `grip`, `release`, `wave`, `home`, `stop`) in front.
 - **Registry dispatch.** The orchestrator never hardcodes behaviors; handlers register on a `CommandRegistry`, so adding a command never touches `main.py`'s dispatch loop.
 - **Grip-lock.** `grip` and `pick_place` record the held position in shared state, so a second "hold this" is refused while the arm holds something. `release` ("release", "open", "drop it") clears the lock and opens the jaws where they are. `gesture_mimic` clears it too and hands the gripper to your pinch.
 - **Safety.** All joint targets pass through `clamp_joints` against per-joint limits; `max_relative_target` bounds per-tick deltas at the LeRobot layer; "stop robot" (Gemma's `stop` command when spoken, a keyword match when typed) is acted on before any other command and sets a shared stop event every move and wait checks (a trajectory goal is cancelled, and the arm holds where it is); `q` in any preview window and Ctrl-C are equivalent; the server node parks the arm at `REST_POSE` on any shutdown path; crashed behaviors are caught by the orchestrator, which parks the arm.
@@ -692,12 +704,13 @@ All tunables live in `config/pipeline.yaml`:
 - **Camera preview shows "no frames — camera offline"** — with `use_ros2: true` the preview *subscribes* to a topic, so it needs the camera node publishing. Start the nodes (`./run_pipeline.sh` or `python -m vla_pipeline.vision.camera_node --role mount`), or test the raw device directly by setting that role's `use_ros2: false`. Confirm the device captures at all with `v4l2-ctl -d <by-id path> --list-formats-ext`.
 - **Two identical USB cameras swap on reboot** — use the stable `/dev/v4l/by-id/...-video-index0` symlink (the `-index0` node is the capture node) for `cameras.*.device` instead of a numeric index.
 - **llama-server fails to start** — check `third_party/llama.cpp/build/bin/llama-server` exists; rebuild with `./bootstrap.sh --skip-apt --skip-models`. On failure the last 20 lines of `logs/llama-server.log` are printed.
-- **llama-server segfaults with `cudaMalloc failed: out of memory`** — the KV cache overflowed the iGPU VRAM carve-out. Keep `gemma4-e4b-it.ctx_size` capped (2048) and `gemma4-e4b-it.parallel: 1`; never run the server with an uncapped context on Strix Halo. If still tight, lower `n_gpu_layers`, or raise the UMA/VRAM split in BIOS.
+- **llama-server segfaults with `cudaMalloc failed: out of memory`** — the KV cache overflowed the iGPU VRAM carve-out. Keep `gemma4-e4b-it.ctx_size` and `gemma4-e4b-it.parallel` at the values in `config/pipeline.yaml` (4096 and 2: 2048 tokens for each of the server's two places); never run the server with an uncapped context on Strix Halo. If still tight, lower `n_gpu_layers`, or raise the UMA/VRAM split in BIOS.
 - **llama-server segfaults during "warming up the model"** — a gfx1151 ROCm kernel-dispatch issue. The pipeline sets `HSA_OVERRIDE_GFX_VERSION` automatically; if it persists, set `gemma4-e4b-it.no_warmup: true`.
 - **Arm doesn't move** — verify `motor_port` permissions and that your calibration JSON matches `robot_id`.
 - **`ControllerArm` times out waiting for the controllers** — `ros2 control list_controllers` should show `arm_controller`, `gripper_forward_controller` and `joint_state_broadcaster` active. `ros_ws/install/topic_based_ros2_control is missing` means the hardware plugin was never built: rerun `./bootstrap.sh` (section 4e). `./scripts/validate_setup.sh` checks ROS 2, ros2_control and the plugin.
 - **Gripper trips `Overload error` on shutdown** — usually a side effect of an abnormal exit while the arm was parking; once the run exits cleanly it goes away. If it recurs, power-cycle the servo bus to clear the overload latch before the next run.
-- **A sentence is cut in two, or the arm feels late** — a sentence is sent once the speaker has been silent for `gemma4-e4b-it.end_silence_ms` (300). Raising it waits longer after the last word; lowering it sends sooner and cuts a sentence at a shorter pause (a pause after a comma is 220 to 260 ms). The log line "Command … N s after the end of the speech" gives the time of every command. The samples are not denoised; a second person talking is speech and is sent with the command.
+- **A command is not understood while other people talk, or the arm does something nobody said** — Gemma is asked about every voice the detector hears, and beside a second voice it gets some of it wrong ([Voice latency](#voice-latency) has the measured counts). Only talk more than 8 dB under a piece's loud speech is silenced, so speak closer to the microphone than the others are. The log line "Command … N s after the newest sound Gemma was asked about" gives the time of every command.
+- **A command comes late, or not at all, when the speaker talks on** — a command followed at once by more talk came 1.7 s after its last word in the measured track, and a command said straight after another sentence is sometimes answered `none` ([Voice latency](#voice-latency)). A short gap before and after a command helps: after 0.2 s without voice (`pause_ms`) the sentence is asked about at once.
 - **Speech is not picked up in a loud room, or the room is taken for speech** — `gemma4-e4b-it.min_dbfs` (−60) leaves the decision to Silero. Raise it only where the room is loud; a quiet microphone's speech frames are around −43 dBFS.
 - **Gripper drops thin objects** — raise `grip.stall_grace_s` and/or lower `grip.load_threshold`; verify effort feedback with `python -m vla_pipeline.robot.arm_interface --dry-run` (prints whether the gripper load register is readable).
 - **Arm camera image is sideways** — set `cameras.arm.rotate` (0/90/180/270) to match the end-effector mounting.

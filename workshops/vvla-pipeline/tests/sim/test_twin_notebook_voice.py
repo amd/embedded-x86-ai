@@ -12,8 +12,9 @@ speech front end is spoken to without the notebook (``test_voice_live.py``).
 Here the two meet, the way a person uses the notebook: the kernel's microphone
 is a stand-in that plays, in real time, sentences of a synthetic voice
 (:class:`notebook_harness.SpokenInput`). From there on everything is the
-notebook's own: Silero, the utterance cut, the real Gemma on a llama-server
-the kernel starts, the console's queue, the behaviors on the twin.
+notebook's own: Silero, the requests about the microphone's sound to the real
+Gemma on a llama-server the kernel starts, the console's queue, the behaviors
+on the twin.
 
 The kernel is this module's own. Its notebook runs through ``c0000014``, whose
 ``voice.listen()`` asks for one spoken command and gets one; the test then

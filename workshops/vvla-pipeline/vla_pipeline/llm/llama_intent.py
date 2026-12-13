@@ -10,18 +10,19 @@
 The model runs in ``llama-server`` (built with ``-DGGML_HIP=ON`` by
 ``bootstrap.sh``) and is queried over its OpenAI-compatible HTTP API. A GBNF
 grammar (``config/intent.gbnf``) constrains generation so the model can only
-emit the list ``["<name>", "<object>", "<words heard>"]`` - no free-form
-parsing.
+write the word ``none``, or the line ``<name>[ <object>] | <words heard>`` - no
+free-form parsing.
 
 A request returns a :class:`ParsedCommand` (intent **plus parameters**) so
 commands like "pick up the ball" carry their object through to behaviors.
 
 The answer is read as the server writes it (a stream of server-sent events).
-It is written in the order command, object, heard, so the call is complete
-before the words heard are: ``on_call`` receives the call at that moment, with
-the seconds since the request began, while the rest is still being written.
-Nothing waits for the whole answer to act on the call. A typed sentence is its
-own words, so its request ends at the call.
+The command and its object come first: ``on_call`` receives the call the
+moment the delimiter after them is in, with the seconds since the request
+began. Nothing waits for the answer's end to act on the call. A typed request
+ends there; a request about sound (:meth:`LlamaIntentParser.parse_audio`, a
+clip of the microphone's last seconds) is read to its end, for the words
+Gemma heard.
 
 Independent test
 ----------------
@@ -46,10 +47,11 @@ import requests
 
 from vla_pipeline.llm.intents import (
     INTENT_SYSTEM_PROMPT,
+    NO_COMMAND,
     Intent,
     ParsedCommand,
     call_from_partial,
-    heard_from_partial,
+    words_from_answer,
 )
 from vla_pipeline.utils.config import load_config, resolve
 
@@ -59,8 +61,12 @@ logger = logging.getLogger(__name__)
 READY_LINE = "listening on http://"
 # The longest a request may go without the server sending anything, in seconds.
 REQUEST_TIMEOUT_S = 30
-# The call, and the seconds from the request to it. Returning False says the words are not wanted.
-OnCall = Callable[[ParsedCommand, float], bool | None]
+# The call, and the seconds from the request to it.
+OnCall = Callable[[ParsedCommand, float], object]
+# The longest answer, in tokens: the command, its object and the words heard.
+ANSWER_TOKENS = 48
+# The line of text that stands in front of the clip in a request about sound.
+AUDIO_INSTRUCTION = "Classify the spoken robot instruction in this audio."
 
 
 def answer_pieces(lines) -> Iterator[str]:
@@ -91,7 +97,8 @@ class LlamaIntentParser:
         self.port: int = int(l["port"])
         self.base = f"http://{self.host}:{self.port}"
         self.temperature: float = float(l.get("temperature", 0.0))
-        self.grammar = resolve(l["grammar_file"]).read_text(encoding="utf-8")
+        self._grammar_path = resolve(l["grammar_file"])
+        self.grammar = self._grammar_path.read_text(encoding="utf-8")
         self._cfg = l
         self._log_dir = cfg.get("system", {}).get("log_dir", "logs")
         self._proc: subprocess.Popen | None = None
@@ -242,11 +249,12 @@ class LlamaIntentParser:
     def _complete(self, user_content, transcript: str, on_call: OnCall | None, words: bool) -> ParsedCommand:
         """One chat completion, grammar-constrained, its answer read as it is written.
 
-        ``on_call`` gets the call the moment it is complete. With ``words`` false, or when
-        ``on_call`` returns False, the reading ends there and the connection is closed: for a
-        caller that has the sentence already, or that drops the call. The server is then free
-        for the next request sooner. An answer that ends before its call is complete is
-        ``unknown``.
+        ``on_call`` gets the call the moment its delimiter is written. Without ``words`` the
+        reading ends there and the connection is closed: the caller has the sentence already,
+        and the server is free for the next request sooner. With ``words`` the answer is read
+        to its end and the words Gemma wrote after the delimiter are the result's
+        ``transcript``. An answer without a call (Gemma writes ``none`` for what is no
+        command) is ``unknown``.
         """
         payload = {
             "messages": [
@@ -254,7 +262,7 @@ class LlamaIntentParser:
                 {"role": "user", "content": user_content},
             ],
             "temperature": self.temperature,
-            "max_tokens": 96,  # the command list plus the short "heard" phrase
+            "max_tokens": ANSWER_TOKENS,
             "grammar": self.grammar,
             "stream": True,
         }
@@ -280,22 +288,18 @@ class LlamaIntentParser:
                     call = call_from_partial(text)
                     if call is not None:
                         call_s = self.last_call_s = time.perf_counter() - t0
-                        # on_call answers False when it has no use for the words (a call it drops).
-                        wanted = on_call(call, call_s) if on_call is not None else None
-                        if not words or wanted is False:
+                        if on_call is not None:
+                            on_call(call, call_s)
+                        if not words:
                             break  # leaving the block closes the connection; the rest is not read
-        total_s = self.last_total_s = time.perf_counter() - t0
+        self.last_total_s = time.perf_counter() - t0
+        heard = words_from_answer(text) if words else transcript
         if call is None:
-            logger.warning("Unparseable LLM output: %r", text)
-            return ParsedCommand(Intent.UNKNOWN, transcript=transcript)
-        heard = heard_from_partial(text) or transcript
+            if text.strip() not in ("", NO_COMMAND):
+                logger.warning("Unparseable LLM output: %r", text)
+            return ParsedCommand(Intent.UNKNOWN, transcript=heard)
         logger.info(
-            "Intent %r %s ← %r (call after %.0f ms, %.0f ms in all)",
-            call.intent.value,
-            call.params or "",
-            heard,
-            call_s * 1e3,
-            total_s * 1e3,
+            "Intent %r %s ← %r (call after %.0f ms)", call.intent.value, call.params or "", heard, call_s * 1e3,
         )
         return ParsedCommand(call.intent, params=call.params, transcript=heard)
 
@@ -309,17 +313,14 @@ class LlamaIntentParser:
         return self._complete(transcript.strip(), transcript, on_call, words=False)
 
     def parse_audio(self, wav: bytes, on_call: OnCall | None = None) -> ParsedCommand:
-        """Map one WAV clip to a ParsedCommand. The clip is the user message.
+        """Ask about one clip of sound (a WAV file's bytes); the answer is read to its end.
 
-        ``on_call`` receives the call while Gemma still writes the words it heard; the
-        returned command holds those words.
+        ``on_call`` gets the call the moment its delimiter is written, before the words. The
+        result's ``transcript`` holds the words Gemma heard, empty for an answer without a
+        command.
         """
-        encoded = base64.b64encode(wav).decode("ascii")
-        content = [
-            {"type": "text", "text": "Classify the spoken robot instruction in this audio."},
-            {"type": "input_audio", "input_audio": {"data": encoded, "format": "wav"}},
-        ]
-        return self._complete(content, "", on_call, words=True)
+        clip = {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav).decode("ascii"), "format": "wav"}}
+        return self._complete([{"type": "text", "text": AUDIO_INSTRUCTION}, clip], "", on_call, words=True)
 
     def warm_up(self) -> float:
         """One request whose answer is thrown away; the seconds it took.

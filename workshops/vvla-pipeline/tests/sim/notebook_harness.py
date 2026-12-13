@@ -253,8 +253,8 @@ class SpokenInput:
     """What a test says to a notebook kernel: the file its stand-in microphone plays.
 
     Pass :meth:`env` to the kernel. Each :meth:`say` appends one sentence of the synthetic
-    voice and ``QUIET_AFTER_S`` of quiet, so two sentences said one after the other are two
-    utterances. The kernel plays the file in real time.
+    voice and ``QUIET_AFTER_S`` of quiet, so two sentences said one after the other have a
+    silence between them. The kernel plays the file in real time.
     """
 
     QUIET_AFTER_S = 1.0

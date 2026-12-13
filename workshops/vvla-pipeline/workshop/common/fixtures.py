@@ -276,8 +276,9 @@ class MockLlamaServer:
     deterministic on the real iGPU server.
 
     A request with ``"stream": true`` (the pipeline's parser) is answered as
-    server-sent events carrying the JSON list ``[command, object, words]``; any
-    other request (your parser) gets the ``{"command", "object"}`` object.
+    server-sent events carrying the line ``<command>[ <object>] | <words>``, or
+    the word ``none`` for what is no command; any other request (your parser) gets
+    the ``{"command", "object"}`` object.
     """
 
     def __init__(self, host: str = "127.0.0.1", port: int = 0):
@@ -308,23 +309,33 @@ class MockLlamaServer:
                     if m.get("role") == "user":
                         user = m.get("content", "")
                 if payload.get("stream"):
-                    # The pipeline's parser reads the answer as it is written: a JSON list of
-                    # the command, the object and the words heard, in two pieces here.
-                    answer = offline_parse_text(user)
-                    words = user if isinstance(user, str) else ""
-                    content = json.dumps([answer["command"], answer["object"], words])
+                    # The pipeline's parser reads the answer as it is written: the command and
+                    # its object, the delimiter, the words; in two pieces here. The word "none"
+                    # for what is no command. The words hold only what the grammar
+                    # (config/intent.gbnf) lets Gemma write. A request about sound (its content
+                    # is a list with a clip) holds no words to route: no command.
+                    typed = user if isinstance(user, str) else ""
+                    answer = offline_parse_text(typed)
+                    words = re.sub(r"[^a-zA-Z0-9',.?! -]", " ", typed).strip()
+                    content = "none"
+                    if answer["command"] != "unknown" and words:
+                        call = " ".join(part for part in (answer["command"], answer["object"]) if part)
+                        content = f"{call} | {words}"
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
                     half = len(content) // 2
                     try:
                         for piece in (content[:half], content[half:]):
+                            if not piece:
+                                continue
                             event = {"choices": [{"delta": {"content": piece}}]}
                             self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
                             self.wfile.flush()
                         self.wfile.write(b"data: [DONE]\n\n")
+                        self.wfile.flush()
                     except (BrokenPipeError, ConnectionResetError):
-                        pass  # the client had its call and closed: it does not read the words
+                        pass  # the client had its call and closed: it does not read the words' end
                     return
                 content = json.dumps(offline_parse_text(user))
                 body = json.dumps(

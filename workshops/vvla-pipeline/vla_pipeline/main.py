@@ -10,11 +10,16 @@ with an always-hot listener for the safety stop.
 
 Architecture
 ------------
-- A **listener thread** cuts the microphone's sound into utterances and sends
-  each to Gemma the moment the speaker falls silent. The command is acted on
-  when Gemma has written it, before the words it heard. The microphone
-  stays hot *while behaviors run*, which is what makes a spoken "stop" able
-  to interrupt a running behavior.
+- A **listener thread** reads the microphone into a buffer all the time. Each
+  time Gemma has answered, it is asked about the next piece of the buffer's
+  newest sound, as soon as that holds voice no earlier piece held. A piece is
+  cut at the speaker's last pause, so that it does not end inside a sentence;
+  where someone keeps talking nothing waits for the speaker to stop
+  (:mod:`vla_pipeline.audio.gemma_listen`, :mod:`vla_pipeline.llm.voice`).
+  A command is acted on the moment the first answer that gives it has written
+  it, and the sound that gave it is not asked about again.
+  The microphone stays hot *while behaviors run*, which is what makes a
+  spoken "stop" able to interrupt a running behavior.
 - ``STOP`` is matched with plain keywords on the raw transcript
   (:data:`STOP_KEYWORDS`) before any LLM round trip, then sets the shared
   stop event that every behavior's ``stop_check`` polls (including mid

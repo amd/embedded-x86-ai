@@ -73,22 +73,22 @@ class ParsedCommand:
 STOP_KEYWORDS = ("stop robot",)
 
 
-# Gemma's answer is a JSON list of three strings, in this order (config/intent.gbnf fixes it).
-# A list and not an object with named keys: fewer tokens before the call is complete (measured
-# on the so101 workshop, 2026-11-23: 12 tokens to the call instead of 21). The words heard come
-# last, so the call is complete, and acted on, while they are still being written.
-FIELDS = ("command", "object", "heard")
+# Gemma's answer is the word "none", or one line (config/intent.gbnf fixes it):
+#   <command>[ <object>] | <the words the person said>
+# The command and its object come first and end with the delimiter: the call is complete
+# there and is acted on while the words are still being written. "none" is no command:
+# nothing is delivered for it.
+DELIMITER = "|"
+NO_COMMAND = "none"
 
-# The values of the first two hold no quote and no backslash (the grammar's word rule). The
-# comma after the object's closing quote is what completes the call.
-_CALL_SO_FAR = re.compile(r'\s*\[\s*"([a-z_]*)"\s*,\s*"([a-z ]*)"\s*,')
-_HEARD_SO_FAR = re.compile(r'\s*"([^"\\]*)')  # what follows the call
+# The command, for pick_place its object of one or two words, and the delimiter.
+_CALL_SO_FAR = re.compile(r"\s*([a-z_]+)((?: [a-z]+){0,2}) " + re.escape(DELIMITER))
 
 
 def call_from_partial(text: str) -> ParsedCommand | None:
-    """The call (command, object) once the answer's text so far holds all of it; None before.
+    """The call (command, object), once the answer's text so far holds its delimiter; None before.
 
-    The words heard are not in the result: they follow.
+    The words follow the delimiter and are not in the call (``words_from_answer``).
     """
     found = _CALL_SO_FAR.match(text or "")
     if found is None:
@@ -98,11 +98,9 @@ def call_from_partial(text: str) -> ParsedCommand | None:
     return ParsedCommand(Intent.from_string(command), params=params)
 
 
-def heard_from_partial(text: str) -> str:
-    """The words heard as far as the answer's text has them: all of them in a finished answer."""
-    call = _CALL_SO_FAR.match(text or "")
-    found = _HEARD_SO_FAR.match(text, call.end()) if call else None
-    return found.group(1).strip() if found else ""
+def words_from_answer(text: str) -> str:
+    """The words Gemma wrote after the delimiter; empty for an answer without one."""
+    return (text or "").partition(DELIMITER)[2].strip()
 
 
 def command_from_json(text: str) -> ParsedCommand | None:
@@ -186,48 +184,78 @@ class CommandRegistry:
         return list(self._handlers)
 
 
-# Few-shot system prompt for the intent LLM. Kept here so the parser and any
-# eval scripts share one source of truth. The grammar (config/intent.gbnf)
-# guarantees the output shape; this prompt steers the choice.
+# System prompt for the intent LLM. Kept here so the parser and any eval scripts share one
+# source of truth. The grammar (config/intent.gbnf) guarantees the output shape; this prompt
+# steers the choice. The same prompt serves the sound of the microphone (a clip of its last
+# seconds, asked about again and again while people talk) and a typed sentence.
 #
-# The "stop" line says the two words together, and that the word alone is unknown. With the
-# line as it was ('the speaker says "stop robot". "stop", "halt", ... are "unknown"') and the
-# answer as a list, Gemma took a typed "stop", "halt", "freeze", "stop it" and "abort" for a
-# stop. Measured on the real model, 2026-11-25, typed sentences and spoken clips: 258 right
-# of 284 with this line, 241 with the old one; every stop case right. The same rewording of
-# the "home" line, and a rule for single words under "unknown", scored lower (253, 248).
-# A typed "home" alone is still answered "home", as it was before the list answer.
-# tests/sim/test_voice_live.py asks the real model the stop sentences.
+# The first two paragraphs are those of the working reference (listening_and_seeing,
+# commands.py), with this workshop's line where the reference says "the command's words".
+# For what is no command Gemma writes the word "none", as in the reference. Measured on the
+# real model on 2026-12-13, on the 343 clips the listener sent to Gemma while the twelve
+# sentences of tests/sim/test_voice_live.py were played beside a second voice; every text was
+# asked about the same clips, and 8 of the 10 spoken commands were delivered with each:
+#   Gemma told to write nothing at all for no command     18 commands that nobody had spoken
+#   the same text, with "none" for no command              9
+#   this text                                              3
+#   the reference's own instructions and answer words      5
+# With the object held to a fixed list of names the first two counts did not change, and
+# without the words after the command the count was 4 where it was 3 with them: neither is
+# where the false commands come from.
+#
+# The lines for fetch_block and dance are worded as in the reference ("fetch the cube",
+# "show its dance moves"). Measured the same day on the same clips: with the dance line 9 of
+# the 10 commands were delivered beside the second voice, without it 8 ("show me your best
+# dance moves" was answered gesture_mimic), with 3 commands that nobody had spoken either
+# way; the fetch line changed no count.
+#
+# The two example lines stay: without them 7 of the 10 commands were delivered, not 8 (the
+# same measurement). The first example is a sentence that no test speaks or types: with "grab
+# the water bottle and hand it to me" there, a typed "grab the bottle and hand it to me" was
+# answered with the object "water bottle" (2026-12-12).
+#
+# The "stop" line says the two words together, and "none" for the word alone.
+# tests/sim/test_voice_live.py asks the real model the stop sentences, typed, each also
+# evaluated from its first token: with the server's reuse of earlier requests on, the answer
+# to a typed "stop" changed with what had been asked before (2026-12-12).
 INTENT_SYSTEM_PROMPT = """\
 You are the command router for a robot arm on a crowded floor. Other people
 are talking. Ignore background conversation, a second speaker, questions,
 quotes, negations, and anything not addressed to the robot: those are
-"unknown". Map a clear instruction to exactly one command and answer ONLY
-with a JSON list ["<name>", "<object or empty string>", "<words>"]: the command, then "object", then "heard".
-"object" is the thing to act on for pick_place (one or two plain words,
-e.g. "ball", "water bottle"); for every other command use "".
-"heard" is the words the person said to the robot, and nothing else.
-Use "" for "heard" when you cannot make out the words.
+"none". Map a clear instruction to exactly one command and answer ONLY
+with one line: the command's name, for pick_place the object the user
+names (one or two plain words), then " | ", then the words the user said
+to the robot.
+First decide whether the speaker orders the robot to do something now.
+A sentence that says NOT to do something ("do not wave", "don't grab
+that", "never mind") is "none". A question ("is the ball in the box",
+"can it dance") is "none". A remark about things ("the cube is red",
+"that looks nice") is "none".
+The line looks like this:
+pick_place red cup | bring me the red cup
+wave | say hi to everybody
 
 Commands:
-- "gesture_mimic": the user wants the arm to copy / mirror / follow their own
+- gesture_mimic: the user wants the arm to copy / mirror / follow their own
   arm and hand movements ("copy me", "mirror my hand", "follow my arm").
-- "fetch_block": the user wants the block/cube from its usual spot brought to
-  them ("get me the block", "bring the cube here").
-- "pick_place": the user names an object to pick up / grab / hand over
-  ("pick up the ball", "grab the bottle and give it to me"). Put the object
-  name in "object".
-- "dance": the user wants the robot to dance / groove / party.
-- "grip": the user is handing the robot something to hold ("hold this",
+- fetch_block: the user wants the block/cube from its usual spot brought to
+  them ("get me the block", "bring the cube here", "fetch the cube").
+- pick_place: the user names an object to pick up / grab / hand over
+  ("pick up the ball", "grab the bottle and give it to me"). Write the
+  object's name after the command.
+- dance: the user wants the robot to dance / groove / party / show its
+  dance moves.
+- grip: the user is handing the robot something to hold ("hold this",
   "take this pencil", "grab what I give you").
-- "release": the user wants the jaws opened, here, so they can take the
+- release: the user wants the jaws opened, here, so they can take the
   object or drop it ("release", "open", "drop it", "let go",
   "open your hand").
-- "wave": the user wants a wave / greeting ("wave at me", "say hi").
-- "home": the speaker says "go home". "home", "rest", and "reset" alone
-  are "unknown".
-- "stop": the speaker says the two words "stop robot" together ("stop
-  robot", "robot stop", "stop robot now"). The word "stop" alone is "unknown",
-  and so are "halt", "freeze", "stop it", "abort", and "stop talking".
-- "unknown": anything else.
+- wave: the user wants a wave / greeting ("wave at me", "say hi").
+- home: the speaker says "go home". "home", "rest", and "reset" alone
+  are none.
+- stop: the speaker says the two words "stop robot" together ("stop
+  robot", "robot stop", "stop robot now"). For the word "stop" alone
+  answer none, and answer none for "halt", "freeze", "stop it",
+  "abort", and "stop talking".
+- none: anything else.
 """

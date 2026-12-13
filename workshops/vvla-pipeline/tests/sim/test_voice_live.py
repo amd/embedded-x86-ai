@@ -7,16 +7,17 @@
 
 """The speech front end against the real Gemma 4: sentences in, commands out, as a user hears it.
 
-A stand-in microphone plays sentences in a synthetic voice (espeak-ng), in real
-time, into the real ``open_voice`` session: the offset removal, Silero, the
-microphone's continuous buffer, and the requests about its newest sound to a
-``llama-server`` this test starts on a free port, on the integrated graphics.
-The sound is made as a quiet built-in microphone delivers it: samples around
-+1028, speech at a tenth of full scale.
+A stand-in microphone plays sentences in a synthetic voice (recordings of
+LFM2.5-Audio, see ``synthetic_voice.py``), in real time, into the real
+``open_voice`` session: the offset removal, Silero, the microphone's continuous
+buffer, and the requests about its newest sound to a ``llama-server`` this test
+starts on a free port, on the integrated graphics. The sound is made as a quiet
+built-in microphone delivers it: samples around +1028, speech at a tenth of
+full scale.
 
 Needs the Gemma 4 files, the Silero model and the built llama-server
-(``scripts/ensure_voice.sh``), and ``libespeak-ng1``. A missing piece fails the
-test; nothing is skipped.
+(``scripts/ensure_voice.sh``). A missing piece fails the test; nothing is
+skipped.
 
 Each time Gemma has answered it is asked about the newest three seconds of the
 sound, as soon as they hold new voice. Nothing waits for the speaker to stop.
@@ -44,9 +45,9 @@ never pausing   one speaker, 0.25 s between sentences, three commands among
                 is over, and "stop robot" stops.
 goes on at once a command and 0.04 s later more talk. The command is delivered
                 once, while the speaker is still talking, and nothing else is.
-half a command  "pick up", a gap, "the ball", then "do not go home". This must
-                give one command, after "the ball", and it does not: an
-                expected failure, see the test.
+half a command  "pick up", a gap, "the ball", then "do not go home". One
+                command, after "the ball": a spoken pick without an object is
+                not delivered.
 
 The typed tests ask the same server without sound.
 """
@@ -89,11 +90,14 @@ SENTENCES = [
     ("who built this robot", Intent.UNKNOWN, ""),
 ]
 EVERY_S, LEAD_S, TAIL_S = 10.0, 1.5, 20.0
-# Of the ten commands. Measured 2026-12-13: 9, with one command nobody spoke ("show me your best
-# dance" was answered wave). The working reference (listening_and_seeing, bench/picture_load.py
-# on its own twelve sentences, this machine, the same day): 7 with 3 nobody spoke without its
-# wait for a pause in a quiet room, 8 with 2 with that wait.
-QUIET_AT_LEAST = 8
+# Of the ten commands. Measured 2026-12-13 with the recorded voice: 10 in each of three runs,
+# none that nobody spoke. (With the voice the tests spoke with before, 9 and one that nobody
+# spoke; Gemma wrote down only 33 of 60 clips of that voice as spoken, see
+# synthetic_voice.py.) The working
+# reference (listening_and_seeing, bench/picture_load.py on its own twelve sentences in its
+# own voice, this machine, the same day): 7 with 3 nobody spoke without its wait for a pause
+# in a quiet room, 8 with 2 with that wait.
+QUIET_AT_LEAST = 10
 
 # One speaker who does not stop talking: 0.25 s between sentences.
 TALK = [
@@ -106,11 +110,10 @@ TALK = [
     ("that is all for today thank you", Intent.UNKNOWN, ""),
 ]
 TALK_GAP_S, TALK_LEAD_S, TALK_TAIL_S = 0.25, 1.0, 4.0
-# Of the three commands. Measured 2026-12-13 in five runs: 2 each time, none that nobody spoke.
-# "pick up the ball", said 0.25 s after "so this is our new demo for the show", is answered
-# "none". The reference's own instructions and answer words, asked about the same clips, gave
-# the same 2 with the same sentence missing.
-TALK_AT_LEAST = 2
+# Of the three commands. Measured 2026-12-13 with the recorded voice: 3 in each of three runs,
+# none that nobody spoke. (With the voice before, 2 in each of five runs: "pick up the ball",
+# said 0.25 s after another sentence, was answered "none".)
+TALK_AT_LEAST = 3
 
 # A command, and the speaker goes on at once: 0.04 s between the two sentences.
 ON = [
@@ -128,15 +131,16 @@ UNFINISHED = [
 UNFINISHED_GAP_S, UNFINISHED_LEAD_S, UNFINISHED_TAIL_S = 0.8, 1.0, 3.0
 
 # A second voice talks all through the same track, this many dB under the commands.
-# The floor and the ceiling are the reference's own result beside a second voice, on its own
-# twelve sentences on this machine (2026-12-13): 8 of 10 commands, 5 that nobody spoke.
-# Measured here the same day: 8 of 10 with 5 nobody spoke. Before the lines for dance and
-# fetch_block were worded as in the reference it was 7 with 4 in five runs: "show me your best
-# dance moves" was answered gesture_mimic. Still missed: "hold this pencil for me" (heard as
-# "hand over this dispenser") and "grab the bottle and hand it to me" (heard as "marble").
+# Measured 2026-12-13 with the two recorded voices: 10 of the 10 commands in each of three
+# runs. In one of the two runs before ``from_first_pause`` cut off speech the window before
+# had held, one command nobody spoke was delivered (a pick of the pencil, from the end of
+# "hold this pencil for me"); in the run with that cut, none. The working reference's own
+# result beside a second voice, on its own twelve sentences in its own voice on this machine
+# the same day: 8 of 10 commands, 5 that nobody spoke. (With the voice before, 8 of 10 with
+# 5 nobody spoke here too.)
 SHOW_TALK_DB = -20.0
-SHOW_AT_LEAST = 8       # of the ten commands
-SHOW_FALSE_AT_MOST = 5  # commands nobody spoke
+SHOW_AT_LEAST = 10      # of the ten commands
+SHOW_FALSE_AT_MOST = 0  # commands nobody spoke
 
 # A delivery is a sentence's command when it comes in this span around the sentence's last word:
 # half a sentence may already be the command, and ten seconds later the next sentence begins.
@@ -418,15 +422,12 @@ def test_a_command_is_delivered_once_while_the_speaker_goes_on_without_a_pause(m
 
 
 def test_half_a_command_gives_nothing_until_it_is_finished_and_a_negation_gives_nothing(monkeypatch, tmp_path):
-    """Known failure of the real Gemma with this listener (measured 2026-12-12 and 2026-12-13).
+    """ "pick up" alone is asked about before "the ball" is said.
 
-    After "pick up" alone Gemma names an object nobody said ("pick up the block", "pick up the
-    cup", "the object"), and that command is delivered. For "do not go home" it answers "go
-    home". The instructions tell it to answer "none" to a negation.
-
-    The expected failure is declared after the listening, so that a server that does not start
-    or a microphone thread that does not end still fails this test. When the track gives its
-    one command, this test fails: the known failure is gone and its declaration must go.
+    Gemma is told to write pick_place without a name when no object is named, and the session
+    does not deliver a spoken pick without an object. Before that (measured 2026-12-12 and
+    2026-12-13) Gemma named an object nobody said ("pick up the block", "the cup", "object"),
+    that command was delivered, and the right one was then held back as its repeat.
     """
     sound, begins, ends = track(
         [sentence for sentence, _, _ in UNFINISHED], UNFINISHED_GAP_S, UNFINISHED_LEAD_S, UNFINISHED_TAIL_S)
@@ -436,12 +437,11 @@ def test_half_a_command_gives_nothing_until_it_is_finished_and_a_negation_gives_
         tmp_path / "llama-server.log")
     _assert_the_call_came_before_the_words(events, requests)
 
-    # What must hold: one command, pick_place ball, after "the ball" began.
-    as_it_must_be = [call for _, call in commands] == [(Intent.PICK_PLACE.value, "ball")] and commands[0][0] > begins[1]
-    if not as_it_must_be:
-        pytest.xfail(f"Gemma answers half a command and a negation with commands: {commands}")
-    pytest.fail("half a command and a negation gave exactly the one command: the known failure is gone; "
-                "remove its declaration from this test")
+    # Gemma was asked about "pick up" alone: a request went out before "the ball" began.
+    assert any(request.asked < begins[1] for request in requests), [request.asked for request in requests]
+    # One command, pick_place ball, after "the ball" began; nothing for the negation.
+    assert [call for _, call in commands] == [(Intent.PICK_PLACE.value, "ball")], commands
+    assert begins[1] < commands[0][0] < ends[1] + LATEST_S, (commands[0][0], begins[1], ends[1])
 
 
 def test_commands_are_delivered_while_a_second_voice_talks_at_the_same_time(monkeypatch, tmp_path):
@@ -553,6 +553,20 @@ def test_a_clip_of_a_command_is_answered_with_the_call_before_the_words_and_a_qu
     assert not calls and answer.intent is Intent.UNKNOWN and answer.transcript == ""
     # A typed command is answered by the same server right after.
     assert gemma.parse("stop robot").intent is Intent.STOP
+
+
+def test_pick_up_alone_names_no_object(gemma):
+    """Half a command: the speaker has not said what to pick up, and Gemma must not invent it.
+
+    The instructions tell it to write pick_place without a name then; the session does not
+    deliver that. Measured 2026-12-13 before that line: "object" and "none" as the object.
+    """
+    spoken_answer = gemma.parse_audio(_clip_as_the_listener_sends_it("pick up"))
+    typed_answer = gemma.parse("pick up")
+    print(f"\n'pick up' spoken: {spoken_answer.intent.value}({spoken_answer.object_name or ''}) heard "
+          f"{spoken_answer.transcript!r}; typed: {typed_answer.intent.value}({typed_answer.object_name or ''})")
+    for answer in (spoken_answer, typed_answer):
+        assert answer.intent in (Intent.PICK_PLACE, Intent.UNKNOWN) and not answer.object_name, answer
 
 
 def test_the_typed_sentences_give_their_commands(gemma):

@@ -267,7 +267,7 @@ class SpokenInput:
         return {MIC_ENV: str(self.path)}
 
     def say(self, text: str) -> None:
-        """Append ``text``, spoken. Runs espeak-ng: call it off the event loop."""
+        """Append ``text``, spoken. Reads the sentence's recording: call it off the event loop."""
         import numpy as np
 
         sound = microphone_bytes(np.concatenate([spoken(text), np.zeros(int(self.QUIET_AFTER_S * RATE))]))

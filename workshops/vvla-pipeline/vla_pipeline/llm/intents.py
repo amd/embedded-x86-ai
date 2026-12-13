@@ -214,6 +214,16 @@ class CommandRegistry:
 # the water bottle and hand it to me" there, a typed "grab the bottle and hand it to me" was
 # answered with the object "water bottle" (2026-12-12).
 #
+# The pick_place line tells Gemma to write the command without a name when no object is
+# named. Measured on the real model on 2026-12-13 with seven clips of "pick up" alone in a
+# recorded voice, each evaluated from its first token. With the line ending at "after the
+# command." Gemma wrote a pick with an object nobody said ("object", "none") for 4 clips and
+# "none" for 3. Told to answer "none" there, it still wrote such a pick for 6. With this
+# line it wrote pick_place without a name for all 7, and the clips of the 19 other sentences
+# of tests/sim/test_voice_live.py, three of each, were answered as before (57 of 57). The
+# speech session does not deliver a spoken pick without an object (vla_pipeline/llm/voice.py);
+# a typed one reaches the behavior, which asks what to pick up.
+#
 # The "stop" line says the two words together, and "none" for the word alone.
 # tests/sim/test_voice_live.py asks the real model the stop sentences, typed, each also
 # evaluated from its first token: with the server's reuse of earlier requests on, the answer
@@ -242,7 +252,8 @@ Commands:
   them ("get me the block", "bring the cube here", "fetch the cube").
 - pick_place: the user names an object to pick up / grab / hand over
   ("pick up the ball", "grab the bottle and give it to me"). Write the
-  object's name after the command.
+  object's name after the command, in the user's own word. When the user
+  names no object ("pick up"), write pick_place without a name.
 - dance: the user wants the robot to dance / groove / party / show its
   dance moves.
 - grip: the user is handing the robot something to hold ("hold this",

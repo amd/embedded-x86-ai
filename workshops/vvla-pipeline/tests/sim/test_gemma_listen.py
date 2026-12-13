@@ -110,6 +110,20 @@ def test_the_newest_seconds_are_handed_out_as_they_are_as_soon_as_new_voice_has_
     assert window.end == pytest.approx(220 * 0.02)
 
 
+def test_a_window_says_how_much_of_it_the_window_before_held():
+    buffer = listener()
+    feed(buffer, [False] * 50 + [True] * 5)
+    assert now(buffer).held_before_s == 0.0  # the first window: nothing was handed out before it
+    feed(buffer, [False] * 60 + [True] * 5, first=55)
+    assert now(buffer).held_before_s == pytest.approx(55 * 0.02)  # frames 0 to 54 were in the first one
+    # Frames 70 to 219; the window before ended with frame 119.
+    feed(buffer, [True] * 100, first=120)
+    assert now(buffer).held_before_s == pytest.approx(50 * 0.02)
+    # After a silence longer than the buffer a window holds nothing that was handed out before.
+    feed(buffer, [False] * 200 + [True] * 5, first=220)
+    assert now(buffer).held_before_s == 0.0
+
+
 def test_a_window_ends_at_the_speakers_last_pause_and_what_follows_is_in_the_next_one():
     # The speaker's last pause ends before frame 112.
     buffer = listener(end_at_pause=up_to_frame(112))
@@ -269,6 +283,24 @@ def test_sound_that_begins_inside_speech_is_cut_at_the_speakers_first_pause():
     for pcm in (speech(30) + pause(10) + speech(20), speech(30) + pause(40)):
         assert from_first_pause(pcm, RATE, 200) == pcm
     assert from_first_pause(speech(1), RATE, 200) == speech(1)
+
+
+def test_the_end_of_a_sentence_the_window_before_held_is_not_asked_about_again():
+    """Measured with the real Gemma (2026-12-13): beside a second voice, "pencil for me", the end
+    of "hold this pencil for me", was asked about two seconds after that sentence had given
+    its command, and was answered with a pick of the pencil."""
+    # 0.6 s of a sentence's end, then nothing as loud: the room, or talk far under the speaker.
+    pcm = speech(30) + pause(40)
+    # The window before held this sound's first 0.6 s, the speech to its end: from the pause on.
+    assert from_first_pause(pcm, RATE, 200, held_before_s=0.6) == pcm[35 * FRAME_BYTES:]
+    assert from_first_pause(pcm, RATE, 200, held_before_s=2.0) == pcm[35 * FRAME_BYTES:]
+    # The speech's last frame is new, or the whole sound is: a sentence longer than the window
+    # is asked about by its end, as it is.
+    assert from_first_pause(pcm, RATE, 200, held_before_s=0.58) == pcm
+    assert from_first_pause(pcm, RATE, 200) == pcm
+    # As it is as well when less than half a second would be left.
+    pcm = speech(30) + pause(20)
+    assert from_first_pause(pcm, RATE, 200, held_before_s=3.0) == pcm
 
 
 # ---- the clip of one request ---------------------------------------------------------------------

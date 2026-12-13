@@ -559,6 +559,23 @@ def test_the_session_asks_about_the_newest_sound_and_delivers_a_command_once_fro
     assert busy == [True, False] * 8 and session.transcribing is False
 
 
+def test_a_spoken_pick_without_an_object_is_not_delivered_and_the_pick_with_its_object_is(monkeypatch):
+    """ "pick up", and the object is said a moment later: Gemma writes a pick without a name first."""
+    nameless = ParsedCommand(Intent.PICK_PLACE)
+    ball = ParsedCommand(Intent.PICK_PLACE, {"object": "ball"})
+    order, busy, session = _run_session(
+        monkeypatch, [QUIET] * 5 + NEW_VOICE * 2, [(nameless, "pick up", 0.0), (ball, "pick up the ball", 0.0)],
+    )
+    assert order == [
+        # No command, and no words handed on.
+        ("asked", 10), "complete",
+        # The next window overlaps that one. Its pick is delivered: the one before gave none.
+        ("asked", 15), ("command", {"command": "pick_place", "object": "ball", "heard": ""}), "complete",
+        ("heard", "pick up the ball"),
+    ]
+    assert busy == [True, False] * 2 and session.transcribing is False
+
+
 def test_after_three_failed_requests_in_a_row_gemma_is_not_asked_any_more(monkeypatch):
     failure = RuntimeError("llama-server is gone")
     unanswered = [VOICE] * 5 + [QUIET] * 10  # nobody answers this voice: the microphone does not wait

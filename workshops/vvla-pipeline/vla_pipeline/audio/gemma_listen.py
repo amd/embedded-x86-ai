@@ -85,6 +85,7 @@ class Window:
     pcm: bytes
     start: float  # monotonic time of its first sample
     end: float  # monotonic time at which its last frame was captured
+    held_before_s: float = 0.0  # its first seconds that the window handed out before it held too
 
 
 class ContinuousBuffer:
@@ -105,6 +106,9 @@ class ContinuousBuffer:
     when nobody says anything more. A window that holds nothing new before its
     cut is not handed out a second time. While the buffer is not full yet, the
     cut is made as if quiet had come before its first frame.
+
+    Windows overlap. Each one says how many of its first seconds the window
+    handed out before it held too (``Window.held_before_s``).
 
     ``close`` ends the wait of ``next_window`` for good; ``reset`` forgets the sound.
     """
@@ -177,8 +181,9 @@ class ContinuousBuffer:
             frames = frames[:kept]
             if self._held_back and (not frames or frames[-1][1] <= self._handed_out_until):
                 return None  # nothing new before the cut: asking now would ask the same again; the wait goes on
+        start, before = frames[0][1] - FRAME_MS / 1000, self._handed_out_until
         self._handed_out_until = frames[-1][1]
-        return Window(b"".join(frame[0] for frame in frames), frames[0][1] - FRAME_MS / 1000, frames[-1][1])
+        return Window(b"".join(frame[0] for frame in frames), start, frames[-1][1], max(0.0, before - start))
 
     def reset(self) -> None:
         """Forget the sound, after sound was lost between two reads of the microphone."""
@@ -272,6 +277,7 @@ def up_to_last_pause(
 
 def from_first_pause(
     pcm: bytes, sample_rate: int, min_pause_ms: int, gate_db: float = PAUSE_DB, least_ms: int = 500,
+    held_before_s: float = 0.0,
 ) -> bytes:
     """The sound from the loud speaker's first pause on, when it begins inside speech.
 
@@ -281,6 +287,16 @@ def from_first_pause(
     pause in front, so that the sentence behind it does not start at the clip's first
     sample. Sound that begins in a pause, or holds none, or would keep less than
     ``least_ms``, is returned as it is.
+
+    Sound with nothing loud behind that first pause is the end of a sentence and what is
+    quieter than it. It is returned as it is, so that a sentence longer than the window is
+    asked about by its end. It is cut all the same when the speech in front of the pause
+    ended within the sound's first ``held_before_s`` seconds: the window before this one
+    held that speech to its end and more of its beginning, so Gemma was asked about it
+    already. Measured with the real Gemma (2026-12-13): beside a second voice, which keeps
+    the voice detector on, a window that began inside "hold this pencil for me" two seconds
+    after that sentence had given its command was answered with a pick of the pencil, from
+    the words "pencil for me". (The working reference keeps such sound as it is.)
     """
     frame = sample_rate * FRAME_MS // 1000
     if gate_db <= 0 or len(pcm) < 2 * frame * 2:
@@ -294,7 +310,9 @@ def from_first_pause(
         if quiet_run == need:
             rest = len(loud) - (index + 1)
             start = index + 1 - need // 2
-            return pcm[start * frame * 2:] if rest * FRAME_MS >= least_ms and loud[index + 1:].any() else pcm
+            asked_before = (index + 1 - need) * FRAME_MS / 1000 <= held_before_s  # the speech ended there
+            cut = rest * FRAME_MS >= least_ms and (loud[index + 1:].any() or asked_before)
+            return pcm[start * frame * 2:] if cut else pcm
     return pcm
 
 

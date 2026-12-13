@@ -17,6 +17,8 @@ inside a sentence; what follows the cut is in the next window. Gemma writes
 the word "none", or the command and its object, a delimiter, and the words it
 heard; for "none" nothing is delivered. A command is delivered from the first answer that gives it; the same command
 from a window that overlaps that one is a repeat and is not delivered again.
+A spoken pick without an object ("pick up" before its object has been said) is
+not delivered.
 It is reported in two parts: the call (command and object) to ``on_text`` the
 moment Gemma has written the delimiter, then the words Gemma heard to
 ``on_heard``.
@@ -143,6 +145,11 @@ class VoiceSession:
 
             def call_written(call: ParsedCommand, seconds: float) -> None:
                 # Runs the moment the delimiter is written, before the words have been read.
+                if call.intent is Intent.PICK_PLACE and not call.object_name:
+                    # "pick up" before its object has been said: Gemma is told to write no name
+                    # then. No command yet; it comes from the window that holds the object too.
+                    logger.info("Gemma answered a pick without an object: not delivered")
+                    return
                 verdict = calls.judge(call.intent.value, window)
                 if verdict != "command":
                     # "repeat": a window that overlaps the one that delivered this command.
@@ -163,7 +170,7 @@ class VoiceSession:
             try:
                 # For this request alone: a window that begins inside speech is taken from the
                 # speaker's first pause on, quiet talk in the background is silenced, the level raised.
-                pcm = from_first_pause(window.pcm, rate, pause_ms)
+                pcm = from_first_pause(window.pcm, rate, pause_ms, held_before_s=window.held_before_s)
                 clip = wav_of(at_level(foreground(pcm, rate, gate_db), peak, most_gain), rate)
                 words = self.llm.parse_audio(clip, on_call=call_written).transcript
             finally:

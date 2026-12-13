@@ -47,8 +47,8 @@ from twin_ros_rig import BODY_JOINTS
 pytestmark = [pytest.mark.sim, pytest.mark.hw, pytest.mark.docs, pytest.mark.slow, pytest.mark.timeout(120)]
 
 # The commands spoken, in this order, and between the first two a question, which is no command.
-# The sentences are ones the real Gemma took right on every clip of the synthetic voice
-# (three clips each, 2026-11-24).
+# The sentences are spoken in the recorded voice (synthetic_voice.py). Measured 2026-12-13:
+# each gave its command, and the question none, in every run of this test that day.
 QUESTION = "what is the weather like today"
 COMMANDS = ["wave", "pick_place", "release", "home"]
 

@@ -228,6 +228,17 @@ class CommandRegistry:
 # tests/sim/test_voice_live.py asks the real model the stop sentences, typed, each also
 # evaluated from its first token: with the server's reuse of earlier requests on, the answer
 # to a typed "stop" changed with what had been asked before (2026-12-12).
+#
+# The "home" line says that the word alone names a place and orders nothing. Measured on the
+# real model on 2026-12-13, typed, each sentence evaluated from its first token: with a line
+# that ended '"home", "rest", and "reset" alone are none', and with the stop line's wording
+# ('For the word "home" alone answer none'), a typed "home" was answered home. With this
+# line it is none, also with the server's reuse on in two orders, and so are "home sweet
+# home" and "i am going home", which were home before. "stop moving" stands in the stop line
+# because it was answered stop with this home line and without it there. With both lines the
+# 14 typed sentences of the two lines, 26 typed sentences that stand in neither, the
+# parser's fifteen, and three clips of each of the 20 spoken sentences of
+# tests/sim/test_voice_live.py in two orders were all answered right.
 INTENT_SYSTEM_PROMPT = """\
 You are the command router for a robot arm on a crowded floor. Other people
 are talking. Ignore background conversation, a second speaker, questions,
@@ -262,11 +273,12 @@ Commands:
   object or drop it ("release", "open", "drop it", "let go",
   "open your hand").
 - wave: the user wants a wave / greeting ("wave at me", "say hi").
-- home: the speaker says "go home". "home", "rest", and "reset" alone
-  are none.
+- home: the speaker says the two words "go home" together ("go home",
+  "go home now"). The word "home" alone names a place and orders
+  nothing: answer none for it, and for "rest" and "reset".
 - stop: the speaker says the two words "stop robot" together ("stop
   robot", "robot stop", "stop robot now"). For the word "stop" alone
   answer none, and answer none for "halt", "freeze", "stop it",
-  "abort", and "stop talking".
+  "stop moving", "abort", and "stop talking".
 - none: anything else.
 """

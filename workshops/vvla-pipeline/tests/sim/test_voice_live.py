@@ -467,11 +467,13 @@ def test_commands_are_delivered_while_a_second_voice_talks_at_the_same_time(monk
 
 
 # ---- the same server without the microphone ------------------------------------------------------
-# "stop robot" is the only stop. The tests that hold this rule elsewhere use the keyword match
-# and a stand-in server; when Gemma's answer changed its form, the real model took a bare "stop"
-# for a stop and no test saw it. These ask the real model.
+# "stop robot" is the only stop and "go home" the only home. The tests that hold these rules
+# elsewhere use the keyword match and a stand-in server; when Gemma's answer changed its form,
+# the real model took a bare "stop" for a stop and no test saw it. These ask the real model.
 STOP_ORDERS = ["stop robot", "Please STOP ROBOT now", "robot stop", "stop robot now"]
-NOT_STOP_ORDERS = ["stop", "halt", "freeze", "stop it", "abort", "stop talking"]
+NOT_STOP_ORDERS = ["stop", "halt", "freeze", "stop it", "stop moving", "abort", "stop talking"]
+HOME_ORDERS = ["go home", "go home now", "please go home"]
+NOT_HOME_ORDERS = ["home", "rest", "reset", "home sweet home"]
 
 
 @pytest.fixture(scope="module")
@@ -582,18 +584,19 @@ def test_the_typed_sentences_give_their_commands(gemma):
     assert not wrong, wrong
 
 
-def test_a_typed_stop_robot_stops_and_a_bare_stop_does_not(gemma, monkeypatch):
-    """Asked twice: as the application asks, and with the server told to reuse nothing.
+def _typed_twice(gemma, monkeypatch, orders):
+    """The typed sentences that were answered wrong, each as (sentence, the answer, what it should be).
 
-    llama-server keeps what it evaluated for a slot's last request and reuses the part the
-    next request begins with. The answer to a borderline sentence then changes with what was
-    asked before. Measured on 2026-12-12 with a stop line that said 'The word "stop" alone is
-    no command': a typed "stop" was no command when asked after "stop robot now" and a stop
-    when asked after "halt", and this test passed or failed by the requests the tests before
-    it had sent. Evaluated from its first token ("cache_prompt": false) it was a stop every
-    time. So the second pass is the one that shows what the instructions make of a sentence.
+    Each sentence is asked twice: as the application asks, and with the server told to reuse
+    nothing. llama-server keeps what it evaluated for a slot's last request and reuses the
+    part the next request begins with. The answer to a borderline sentence then changes with
+    what was asked before. Measured on 2026-12-12 with a stop line that said 'The word "stop"
+    alone is no command': a typed "stop" was no command when asked after "stop robot now" and
+    a stop when asked after "halt", and the test passed or failed by the requests the tests
+    before it had sent. Evaluated from its first token ("cache_prompt": false) it was a stop
+    every time. So the second pass is the one that shows what the instructions make of a
+    sentence.
     """
-    orders = [(text, Intent.STOP) for text in STOP_ORDERS] + [(text, Intent.UNKNOWN) for text in NOT_STOP_ORDERS]
     as_asked = [(text, expected, gemma.parse(text).intent) for text, expected in orders]
 
     post = gemma._http.post
@@ -604,12 +607,22 @@ def test_a_typed_stop_robot_stops_and_a_bare_stop_does_not(gemma, monkeypatch):
     print()
     for (text, expected, got), (_, _, fresh) in zip(as_asked, nothing_reused):
         print(f"{text!r:24} -> {got.value:8} and, with nothing reused, {fresh.value:8} should be {expected.value}")
-    wrong = [(text, got.value, expected.value) for text, expected, got in as_asked + nothing_reused if got is not expected]
+    return [(text, got.value, expected.value) for text, expected, got in as_asked + nothing_reused if got is not expected]
+
+
+def test_a_typed_stop_robot_stops_and_a_bare_stop_does_not(gemma, monkeypatch):
+    orders = [(text, Intent.STOP) for text in STOP_ORDERS] + [(text, Intent.UNKNOWN) for text in NOT_STOP_ORDERS]
+    wrong = _typed_twice(gemma, monkeypatch, orders)
     assert not wrong, wrong
 
 
-@pytest.mark.xfail(strict=True, reason='the real Gemma answers a typed "home" alone as home, with every wording '
-                                       'of the home line tried (2026-11-25); the instructions say it is no command')
-def test_a_typed_home_alone_is_no_command(gemma):
-    assert gemma.parse("go home").intent is Intent.HOME
-    assert gemma.parse("home").intent is Intent.UNKNOWN
+def test_a_typed_go_home_homes_and_a_bare_home_does_not(gemma, monkeypatch):
+    """ "home" alone is the command's own name, and Gemma took it for the command.
+
+    Measured 2026-12-13: with a home line that said '"home", "rest", and "reset" alone are
+    none' a typed "home" was answered home, asked either way. The line now says that the word
+    alone names a place and orders nothing (``INTENT_SYSTEM_PROMPT``).
+    """
+    orders = [(text, Intent.HOME) for text in HOME_ORDERS] + [(text, Intent.UNKNOWN) for text in NOT_HOME_ORDERS]
+    wrong = _typed_twice(gemma, monkeypatch, orders)
+    assert not wrong, wrong

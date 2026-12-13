@@ -52,13 +52,11 @@ def dbfs(pcm: bytes) -> float:
 class OffsetRemover:
     """Take a constant offset out of the microphone's samples, frame after frame.
 
-    Some microphones deliver samples around a constant instead of around 0
-    (measured on a Strix Halo laptop's built-in microphone: +1028, which alone
-    reads -30 dBFS while the room is at -60). With the offset in, every frame
-    reads about that level whatever is said, and the offset is in the sound the
-    speech detector and Gemma get. A first-order high-pass with its corner at
-    ``OFFSET_CORNER_HZ``; it starts settled on the first sample, so there is no
-    thump.
+    Some microphones deliver samples around a constant instead of around 0.
+    With the offset in, every frame reads about that level whatever is said,
+    and the offset is in the sound the speech detector and Gemma get. A
+    first-order high-pass with its corner at ``OFFSET_CORNER_HZ``; it starts
+    settled on the first sample, so there is no thump.
     """
 
     def __init__(self, sample_rate: int) -> None:
@@ -116,7 +114,6 @@ class ContinuousBuffer:
     def __init__(
         self, sample_rate: int, window_s: float, pause_ms: int, new_voice_ms: int, end_at_pause=None,
     ) -> None:
-        self.sample_rate = sample_rate
         self.frame_bytes = sample_rate * FRAME_MS // 1000 * 2
         self._pause_frames = max(1, round(pause_ms / FRAME_MS))
         self._new_voice_frames = max(1, round(new_voice_ms / FRAME_MS))
@@ -293,10 +290,8 @@ def from_first_pause(
     asked about by its end. It is cut all the same when the speech in front of the pause
     ended within the sound's first ``held_before_s`` seconds: the window before this one
     held that speech to its end and more of its beginning, so Gemma was asked about it
-    already. Measured with the real Gemma (2026-12-13): beside a second voice, which keeps
-    the voice detector on, a window that began inside "hold this pencil for me" two seconds
-    after that sentence had given its command was answered with a pick of the pencil, from
-    the words "pencil for me". (The working reference keeps such sound as it is.)
+    already. Asked again about the last words alone ("pencil for me"), Gemma gave a command
+    nobody spoke.
     """
     frame = sample_rate * FRAME_MS // 1000
     if gate_db <= 0 or len(pcm) < 2 * frame * 2:

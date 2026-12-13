@@ -135,7 +135,7 @@ run_check "ROS 2 Jazzy, ros2_control and the topic bridge are installed" bash -c
     ros2 pkg prefix "$pkg" >/dev/null || { echo "missing ROS 2 package: $pkg" >&2; exit 1; }
   done
   bridge="$root/ros_ws/install/topic_based_ros2_control"
-  [[ -d "$bridge" ]] || { echo "$bridge is missing (bootstrap section 4e builds it)" >&2; exit 1; }
+  [[ -d "$bridge" ]] || { echo "$bridge is missing (scripts/ensure_ros2_control.sh builds it)" >&2; exit 1; }
 ' bash "$REPO_ROOT"
 
 if [[ "$FULL" -eq 1 ]]; then

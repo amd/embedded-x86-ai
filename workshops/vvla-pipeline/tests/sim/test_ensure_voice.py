@@ -168,6 +168,16 @@ def test_a_llama_server_older_than_gemma4_audio_fails(root):
     assert "predates Gemma 4 audio" in result.stderr
 
 
+def test_the_script_names_the_llama_commit_gemma4_audio_needs(root):
+    # bootstrap.sh asks for it before it builds, and moves an older clone forward first.
+    result = _run(root, "--llama-commit")
+    assert result.returncode == 0, result.stderr
+    commit = result.stdout.strip()
+    # This clone's llama.cpp, from which the server here was built, holds that commit.
+    held = subprocess.run(["git", "-C", str(LLAMA_DIR), "merge-base", "--is-ancestor", commit, "HEAD"])
+    assert held.returncode == 0, commit
+
+
 def test_models_only_skips_the_llama_server_check(root):
     _place_silero(root)
     cfg = _config(root)

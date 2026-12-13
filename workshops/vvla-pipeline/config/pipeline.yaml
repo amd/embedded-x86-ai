@@ -8,12 +8,9 @@ system:
   cache_dir: cache            # VitisAI NPU compile cache (first compile is slow)
   log_dir: logs
 
-# gemma4-e4b-it: Silero on the CPU, Gemma 4 E4B audio on the iGPU via llama-server.
-# The microphone runs into a buffer all the time. Each time Gemma has answered, it is asked
-# about the buffer's newest seconds, as soon as they hold voice no earlier window held.
-# Nothing waits for the speaker to stop. A window is cut at the speaker's last pause, so
-# that it does not end inside a sentence. A command is delivered from the first answer that
-# gives it, and not again from a window that overlaps that one.
+# gemma4-e4b-it: Silero on the CPU, Gemma 4 E4B audio on the iGPU via llama-server. Gemma is
+# asked about the microphone's newest sound without waiting for the speaker to stop
+# (README, "Voice latency").
 voice_intent: gemma4-e4b-it
 
 gemma4-e4b-it:

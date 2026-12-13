@@ -72,7 +72,7 @@ def server_transport_cfg(cfg: dict) -> dict:
 def bridge_prefix_path() -> str:
     """``AMENT_PREFIX_PATH`` with the bridge first, for the process that loads its plugin."""
     if not BRIDGE_PREFIX.is_dir():
-        raise RuntimeError(f"{BRIDGE_PREFIX} is missing: run ./bootstrap.sh (section 4e builds it)")
+        raise RuntimeError(f"{BRIDGE_PREFIX} is missing: run scripts/ensure_ros2_control.sh, which builds it")
     prefixes = [str(BRIDGE_PREFIX), *filter(None, os.environ.get("AMENT_PREFIX_PATH", "").split(os.pathsep))]
     return os.pathsep.join(dict.fromkeys(prefixes))
 

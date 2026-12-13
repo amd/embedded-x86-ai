@@ -15,8 +15,7 @@ cmd     ::= "gesture_mimic" | "fetch_block" | "pick_place" obj | "dance" | "grip
 obj     ::= (" " word (" " word)?)?
 word    ::= [a-z] [a-z]{0,15}
 
-# What was said.
-# The rule is not named heard_*: the grammar lexer splits that into the
-# "heard" key plus leftover text, and a quote inside [^"] ends the string.
+# What was said. Rule names hold no "_" (llama.cpp's grammar reader ends a name there),
+# and the character class holds no double quote (it would end the string).
 said    ::= hchar hchar*
 hchar   ::= [a-zA-Z0-9] | "'" | "," | "." | "?" | "!" | "-" | " "

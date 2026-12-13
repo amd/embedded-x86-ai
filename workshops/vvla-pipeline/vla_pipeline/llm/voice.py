@@ -8,20 +8,12 @@
 """The one speech front end for the pipeline and the digital-twin notebook.
 
 ``voice_intent`` in ``config/pipeline.yaml`` is ``gemma4-e4b-it``. The
-microphone is read all the time into a buffer. Each time Gemma 4 on
-llama-server has finished one request it is asked about the newest
-``window_s`` seconds, as soon as they hold voice (Silero) no earlier window
-held (``vla_pipeline/audio/gemma_listen.py``). Nothing waits for the speaker
-to stop. A window is cut at the speaker's last pause, so that it does not end
-inside a sentence; what follows the cut is in the next window. Gemma writes
-the word "none", or the command and its object, a delimiter, and the words it
-heard; for "none" nothing is delivered. A command is delivered from the first answer that gives it; the same command
-from a window that overlaps that one is a repeat and is not delivered again.
-A spoken pick without an object ("pick up" before its object has been said) is
-not delivered.
-It is reported in two parts: the call (command and object) to ``on_text`` the
-moment Gemma has written the delimiter, then the words Gemma heard to
-``on_heard``.
+microphone thread feeds the buffer of ``vla_pipeline/audio/gemma_listen.py``,
+which says what Gemma 4 on llama-server is asked about and when; a second
+thread asks, one request at a time. A command is reported in two parts: the
+call (command and object) to ``on_text`` the moment Gemma has written the
+delimiter, then the words Gemma heard to ``on_heard``. A spoken pick without
+an object ("pick up" before its object has been said) is not delivered.
 """
 
 from __future__ import annotations
@@ -70,7 +62,7 @@ class VoiceSession:
         self._gemma_thread: threading.Thread | None = None
 
     def start(
-        self, on_text, on_level=None, on_busy=None, on_drop=None, stop_check=None, on_heard=None,
+        self, on_text, on_level=None, on_busy=None, stop_check=None, on_heard=None,
     ) -> "VoiceSession":
         """Begin listening.
 
@@ -79,14 +71,15 @@ class VoiceSession:
         receives the words Gemma heard, when the answer is complete: once for every command
         delivered, empty when the answer broke off before them. ``on_busy(True)`` is called
         when Gemma begins to be asked about a piece of sound and ``on_busy(False)`` when it
-        has answered.
+        has answered. ``on_level`` receives every frame's level, linear from 0 to 1 (1 is
+        full scale), and whether the frame is voice.
         """
         if self.error:
             self.opened.set()
             return self
         target = self._gemma
         self._thread = threading.Thread(
-            target=target, args=(on_text, on_level, on_busy, on_drop, stop_check, on_heard),
+            target=target, args=(on_text, on_level, on_busy, stop_check, on_heard),
             daemon=True, name="voice",
         )
         self._thread.start()
@@ -105,7 +98,7 @@ class VoiceSession:
         if self.llm is not None:
             self.llm.close()
 
-    def _gemma(self, on_text, on_level, on_busy, on_drop, stop_check, on_heard) -> None:
+    def _gemma(self, on_text, on_level, on_busy, stop_check, on_heard) -> None:
         import sounddevice as sd
 
         g = self._gemma_cfg
@@ -230,7 +223,7 @@ class VoiceSession:
                     prob = vad.feed(pcm, rate)
                     voice = prob >= vad.threshold and level >= threshold
                     if on_level is not None:
-                        on_level(max(0.0, min(1.0, (level + 60) / 60)), voice)
+                        on_level(10 ** (level / 20), voice)
                     sound.feed(pcm, voice, now)  # wakes the thread that asks Gemma when a piece is ready
         finally:
             # The thread that asks Gemma ends when the request it has under way is answered.
@@ -284,7 +277,7 @@ class _Silero:
         return self.prob
 
 
-def open_voice(cfg: dict, *, device=None) -> VoiceSession:
+def open_voice(cfg: dict) -> VoiceSession:
     """Build the speech front end selected by ``cfg['voice_intent']``."""
     kind = cfg.get("voice_intent")
     if kind not in VOICE_INTENTS:

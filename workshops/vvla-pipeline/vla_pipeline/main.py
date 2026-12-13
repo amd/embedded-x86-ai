@@ -10,14 +10,9 @@ with an always-hot listener for the safety stop.
 
 Architecture
 ------------
-- A **listener thread** reads the microphone into a buffer all the time. Each
-  time Gemma has answered, it is asked about the next piece of the buffer's
-  newest sound, as soon as that holds voice no earlier piece held. A piece is
-  cut at the speaker's last pause, so that it does not end inside a sentence;
-  where someone keeps talking nothing waits for the speaker to stop
+- A **listener thread** reads the microphone all the time, and Gemma is asked
+  about its newest sound without waiting for the speaker to stop
   (:mod:`vla_pipeline.audio.gemma_listen`, :mod:`vla_pipeline.llm.voice`).
-  A command is acted on the moment the first answer that gives it has written
-  it, and the sound that gave it is not asked about again.
   The microphone stays hot *while behaviors run*, which is what makes a
   spoken "stop" able to interrupt a running behavior.
 - ``STOP`` is matched with plain keywords on the raw transcript
@@ -425,7 +420,7 @@ def main() -> None:
     from vla_pipeline.dispatch import Dispatcher
     from vla_pipeline.llm.voice import open_voice
 
-    llm = open_voice(cfg, device=args.device)
+    llm = open_voice(cfg)
     # Ignore any transcript for a short grace window after launch - the mic goes
     # hot before the user is ready and the first frames are usually room noise
     # that must not become a command. Voice ('stop' included) only starts

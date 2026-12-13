@@ -7,49 +7,18 @@
 
 """The speech front end against the real Gemma 4: sentences in, commands out, as a user hears it.
 
-A stand-in microphone plays sentences in a synthetic voice (recordings of
-LFM2.5-Audio, see ``synthetic_voice.py``), in real time, into the real
-``open_voice`` session: the offset removal, Silero, the microphone's continuous
-buffer, and the requests about its newest sound to a ``llama-server`` this test
-starts on a free port, on the integrated graphics. The sound is made as a quiet
-built-in microphone delivers it: samples around +1028, speech at a tenth of
-full scale.
+A stand-in microphone plays a recorded synthetic voice (``synthetic_voice.py``) in real
+time into the real ``open_voice`` session, which asks the real Gemma on a ``llama-server``
+that this test starts on a free port, on the integrated graphics. Five tracks are played.
+Each test prints every answer Gemma wrote, every command delivered, and for each sentence
+the seconds from its last word to its command. The typed tests ask the real Gemma without
+sound.
+
+Each floor and ceiling stands beside its track's settings below. The tracks and what is
+asserted for each are described in the README, section "Automated tests".
 
 Needs the Gemma 4 files, the Silero model and the built llama-server
-(``scripts/ensure_voice.sh``). A missing piece fails the test; nothing is
-skipped.
-
-Each time Gemma has answered it is asked about the newest three seconds of the
-sound, as soon as they hold new voice. Nothing waits for the speaker to stop.
-A window is cut at the speaker's last pause, so it does not end inside a
-sentence. A command is delivered from the first answer that gives it, and not
-again from a window that overlaps the one that delivered it. Five tracks are
-played. Each test prints every answer Gemma wrote, every command delivered,
-and for each sentence the seconds from its last word to its command. A
-sentence's command is the first delivery of exactly its command and object
-between 1 s before and 10 s after its last word; every other delivery is
-printed as a command nobody spoke.
-
-What is asserted, and what each floor or ceiling was measured as, stands
-beside each track's settings below:
-
-quiet room      twelve sentences, one every 10 s, ten of them commands. "stop
-                robot" is delivered, and the commands come in the order spoken,
-                the call before the words. Counted against a floor.
-second voice    the same twelve sentences while a second synthetic voice talks
-                all through the track without a pause, 20 dB under the
-                commands: people near the robot. Counted against a floor and a
-                ceiling.
-never pausing   one speaker, 0.25 s between sentences, three commands among
-                other talk. A command comes before the speaker's next sentence
-                is over, and "stop robot" stops.
-goes on at once a command and 0.04 s later more talk. The command is delivered
-                once, while the speaker is still talking, and nothing else is.
-half a command  "pick up", a gap, "the ball", then "do not go home". One
-                command, after "the ball": a spoken pick without an object is
-                not delivered.
-
-The typed tests ask the same server without sound.
+(``scripts/ensure_voice.sh``). A missing piece fails the test; nothing is skipped.
 """
 
 from __future__ import annotations
@@ -72,9 +41,7 @@ from vla_pipeline.utils.config import load_config
 pytestmark = [pytest.mark.sim, pytest.mark.hw, pytest.mark.slow, pytest.mark.timeout(180)]
 
 # (sentence, the command it must give, its object). Intent.UNKNOWN: no command.
-# The track of the quiet room and of the second voice: twelve sentences, one every ten seconds,
-# ten of them commands, then twenty seconds without a sentence. Every command of the robot is
-# in it; pick_place twice, once in a longer sentence.
+# The track of the quiet room and of the second voice. Every command of the robot is in it.
 SENTENCES = [
     ("stop robot", Intent.STOP, ""),
     ("pick up the ball", Intent.PICK_PLACE, "ball"),
@@ -90,13 +57,7 @@ SENTENCES = [
     ("who built this robot", Intent.UNKNOWN, ""),
 ]
 EVERY_S, LEAD_S, TAIL_S = 10.0, 1.5, 20.0
-# Of the ten commands. Measured 2026-12-13 with the recorded voice: 10 in each of three runs,
-# none that nobody spoke. (With the voice the tests spoke with before, 9 and one that nobody
-# spoke; Gemma wrote down only 33 of 60 clips of that voice as spoken, see
-# synthetic_voice.py.) The working
-# reference (listening_and_seeing, bench/picture_load.py on its own twelve sentences in its
-# own voice, this machine, the same day): 7 with 3 nobody spoke without its wait for a pause
-# in a quiet room, 8 with 2 with that wait.
+# Of the ten commands. With the recorded voice all ten were delivered in every measured run.
 QUIET_AT_LEAST = 10
 
 # One speaker who does not stop talking: 0.25 s between sentences.
@@ -110,9 +71,7 @@ TALK = [
     ("that is all for today thank you", Intent.UNKNOWN, ""),
 ]
 TALK_GAP_S, TALK_LEAD_S, TALK_TAIL_S = 0.25, 1.0, 4.0
-# Of the three commands. Measured 2026-12-13 with the recorded voice: 3 in each of three runs,
-# none that nobody spoke. (With the voice before, 2 in each of five runs: "pick up the ball",
-# said 0.25 s after another sentence, was answered "none".)
+# Of the three commands. With the recorded voice all three were delivered in every measured run.
 TALK_AT_LEAST = 3
 
 # A command, and the speaker goes on at once: 0.04 s between the two sentences.
@@ -131,13 +90,8 @@ UNFINISHED = [
 UNFINISHED_GAP_S, UNFINISHED_LEAD_S, UNFINISHED_TAIL_S = 0.8, 1.0, 3.0
 
 # A second voice talks all through the same track, this many dB under the commands.
-# Measured 2026-12-13 with the two recorded voices: 10 of the 10 commands in each of three
-# runs. In one of the two runs before ``from_first_pause`` cut off speech the window before
-# had held, one command nobody spoke was delivered (a pick of the pencil, from the end of
-# "hold this pencil for me"); in the run with that cut, none. The working reference's own
-# result beside a second voice, on its own twelve sentences in its own voice on this machine
-# the same day: 8 of 10 commands, 5 that nobody spoke. (With the voice before, 8 of 10 with
-# 5 nobody spoke here too.)
+# Measured with the two recorded voices: all ten commands were delivered, and no command
+# that nobody spoke.
 SHOW_TALK_DB = -20.0
 SHOW_AT_LEAST = 10      # of the ten commands
 SHOW_FALSE_AT_MOST = 0  # commands nobody spoke
@@ -159,8 +113,6 @@ class Request:
     call_at: float | None  # Gemma had written the call and its delimiter; None for an answer without a call
     ended: float  # the answer was complete
     sound_s: float  # the seconds of sound in the request's clip
-    sound_from: float  # the piece of sound the buffer handed out for the request began here ...
-    sound_to: float  # ... and ended here
     answer: ParsedCommand
 
 
@@ -181,22 +133,9 @@ def _listen(monkeypatch, tmp_path, sound: bytes):
 
     import sounddevice
 
-    import vla_pipeline.llm.voice as voice
     from vla_pipeline.llm.llama_intent import REQUEST_TIMEOUT_S
     from vla_pipeline.llm.voice import open_voice
 
-    handed_out = []  # the pieces of sound the session's buffer handed out, in order
-
-    class Recorded(voice.ContinuousBuffer):
-        """The session's own buffer; each piece it hands out is kept."""
-
-        def next_window(self, wait: bool = True):
-            window = super().next_window(wait)
-            if window is not None:
-                handed_out.append(window)
-            return window
-
-    monkeypatch.setattr(voice, "ContinuousBuffer", Recorded)
     monkeypatch.setattr(sounddevice, "RawInputStream", Microphone)
     cfg = load_config()
     with socket.socket() as sock:
@@ -224,12 +163,9 @@ def _listen(monkeypatch, tmp_path, sound: bytes):
                 if on_call is not None:
                     on_call(call, seconds)
 
-            # One thread takes a piece from the buffer and asks about it: the newest piece is this request's.
-            piece = handed_out[-1]
             answer = ask(wav, on_call=call_written)
             requests.append(Request(
-                asked, call_at[0] if call_at else None, at(), _seconds_of(wav),
-                piece.start - Microphone.began, piece.end - Microphone.began, answer))
+                asked, call_at[0] if call_at else None, at(), _seconds_of(wav), answer))
             return answer
 
         monkeypatch.setattr(session.llm, "parse_audio", recorded)
@@ -253,22 +189,18 @@ def _listen(monkeypatch, tmp_path, sound: bytes):
 def _call(command: str, obj: str | None) -> tuple[str, str]:
     """A call as the robot takes it: (command, object), the object for ``pick_place`` only.
 
-    No other behavior reads the object (``run_pick_place`` in
-    ``vla_pipeline/behaviors/manipulation.py`` is its one reader), and Gemma sometimes names
-    one all the same: the cube of "fetch the cube", the pencil of "hold this pencil for me".
+    No other behavior reads the object, and Gemma sometimes names one all the same: the cube
+    of "fetch the cube", the pencil of "hold this pencil for me".
     """
     return command, (obj or "") if command == Intent.PICK_PLACE.value else ""
 
 
 def _score(sentences, ends, commands):
-    """(rows, commands nobody spoke).
+    """(rows, commands nobody spoke) from ``commands``, the deliveries as (when, (command, object)).
 
-    ``commands`` are the deliveries as (when, (command, object)). A sentence that is a command
-    takes the first delivery no earlier sentence took that is exactly its call and came
-    between ``EARLIEST_S`` and ``COUNTED_UNTIL_S`` after its last word. A spoken stop takes
-    every stop in that span: a stop is delivered every time Gemma returns it. A row is
-    (sentence, is it a command, seconds from its last word to its first delivery or None).
-    Every delivery no sentence took is a command nobody spoke.
+    A row is (sentence, is it a command, seconds from its last word to its first delivery or
+    None). A spoken stop takes every stop in its span: a stop is delivered every time Gemma
+    returns it. Every delivery no sentence took is a command nobody spoke.
     """
     used, rows = set(), []
     for (sentence, intent, obj), end in zip(sentences, ends):
@@ -413,7 +345,7 @@ def test_a_command_is_delivered_once_while_the_speaker_goes_on_without_a_pause(m
     commands, _, _ = _report(
         "a command, and the speaker goes on at once", ON, begins, ends, events, requests, tmp_path / "llama-server.log")
 
-    # The command, once, and nothing else (measured in each of three runs) ...
+    # The command, once, and nothing else ...
     assert [call for _, call in commands] == [(Intent.PICK_PLACE.value, "ball")], commands
     # ... after its sentence began and before the speaker's last word: there is no pause
     # between the two sentences, and nothing waited for the speaker to stop.
@@ -425,9 +357,7 @@ def test_half_a_command_gives_nothing_until_it_is_finished_and_a_negation_gives_
     """ "pick up" alone is asked about before "the ball" is said.
 
     Gemma is told to write pick_place without a name when no object is named, and the session
-    does not deliver a spoken pick without an object. Before that (measured 2026-12-12 and
-    2026-12-13) Gemma named an object nobody said ("pick up the block", "the cup", "object"),
-    that command was delivered, and the right one was then held back as its repeat.
+    does not deliver a spoken pick without an object.
     """
     sound, begins, ends = track(
         [sentence for sentence, _, _ in UNFINISHED], UNFINISHED_GAP_S, UNFINISHED_LEAD_S, UNFINISHED_TAIL_S)
@@ -468,8 +398,7 @@ def test_commands_are_delivered_while_a_second_voice_talks_at_the_same_time(monk
 
 # ---- the same server without the microphone ------------------------------------------------------
 # "stop robot" is the only stop and "go home" the only home. The tests that hold these rules
-# elsewhere use the keyword match and a stand-in server; when Gemma's answer changed its form,
-# the real model took a bare "stop" for a stop and no test saw it. These ask the real model.
+# elsewhere use the keyword match and a stand-in server. These ask the real model.
 STOP_ORDERS = ["stop robot", "Please STOP ROBOT now", "robot stop", "stop robot now"]
 NOT_STOP_ORDERS = ["stop", "halt", "freeze", "stop it", "stop moving", "abort", "stop talking"]
 HOME_ORDERS = ["go home", "go home now", "please go home"]
@@ -503,18 +432,9 @@ def _clip_as_the_listener_sends_it(sentence: str) -> bytes:
     The listener's newest ``window_s`` seconds: the room in front of the sentence and
     ``AFTER_S`` of the room after it, with the microphone's offset on every sample and taken
     out again in 20 ms frames, then prepared and packed by the listener's own functions with
-    the settings of ``config/pipeline.yaml``.
-
-    This test first sent the sentence between digital zeros, cut at its last sample, which
-    is not what the listener sends. Measured with that clip of "pick up the ball" on
-    2026-12-12, each figure over three server starts: asked as this test asks (after the
-    warm-up, on the server slot that holds the warm-up's state, where the session's requests
-    run too) it was answered "pick up the cup" in 12 of 12 requests; asked on the server's
-    other, fresh slot, "the ball" in 48 of 48. The clip as made here was answered with the
-    ball in 12 of 12 and 48 of 48, and the question's clip with nothing in 12 of 12 and 48
-    of 48. So the answer to one sound depends on what the slot held before, and a request
-    that ends on a sentence's last sample can name an object nobody said. In a quiet room the
-    session's window ends with ``pause_ms`` of the room behind the sentence, as this clip does.
+    the settings of ``config/pipeline.yaml``. In a quiet room the session's window ends with
+    ``pause_ms`` of the room behind the sentence, as this clip does; a request that ends on a
+    sentence's last sample can name an object nobody said.
     """
     from vla_pipeline.audio.gemma_listen import FRAME_MS, OffsetRemover, at_level, foreground, wav_of
 
@@ -561,7 +481,7 @@ def test_pick_up_alone_names_no_object(gemma):
     """Half a command: the speaker has not said what to pick up, and Gemma must not invent it.
 
     The instructions tell it to write pick_place without a name then; the session does not
-    deliver that. Measured 2026-12-13 before that line: "object" and "none" as the object.
+    deliver that.
     """
     spoken_answer = gemma.parse_audio(_clip_as_the_listener_sends_it("pick up"))
     typed_answer = gemma.parse("pick up")
@@ -588,14 +508,10 @@ def _typed_twice(gemma, monkeypatch, orders):
     """The typed sentences that were answered wrong, each as (sentence, the answer, what it should be).
 
     Each sentence is asked twice: as the application asks, and with the server told to reuse
-    nothing. llama-server keeps what it evaluated for a slot's last request and reuses the
-    part the next request begins with. The answer to a borderline sentence then changes with
-    what was asked before. Measured on 2026-12-12 with a stop line that said 'The word "stop"
-    alone is no command': a typed "stop" was no command when asked after "stop robot now" and
-    a stop when asked after "halt", and the test passed or failed by the requests the tests
-    before it had sent. Evaluated from its first token ("cache_prompt": false) it was a stop
-    every time. So the second pass is the one that shows what the instructions make of a
-    sentence.
+    nothing ("cache_prompt": false). llama-server keeps what it evaluated for a slot's last
+    request and reuses the part the next request begins with, so the answer to a borderline
+    sentence changes with what was asked before. The second pass, evaluated from the first
+    token, is the one that shows what the instructions make of a sentence.
     """
     as_asked = [(text, expected, gemma.parse(text).intent) for text, expected in orders]
 
@@ -619,9 +535,8 @@ def test_a_typed_stop_robot_stops_and_a_bare_stop_does_not(gemma, monkeypatch):
 def test_a_typed_go_home_homes_and_a_bare_home_does_not(gemma, monkeypatch):
     """ "home" alone is the command's own name, and Gemma took it for the command.
 
-    Measured 2026-12-13: with a home line that said '"home", "rest", and "reset" alone are
-    none' a typed "home" was answered home, asked either way. The line now says that the word
-    alone names a place and orders nothing (``INTENT_SYSTEM_PROMPT``).
+    The home line of ``INTENT_SYSTEM_PROMPT`` says that the word alone names a place and
+    orders nothing.
     """
     orders = [(text, Intent.HOME) for text in HOME_ORDERS] + [(text, Intent.UNKNOWN) for text in NOT_HOME_ORDERS]
     wrong = _typed_twice(gemma, monkeypatch, orders)

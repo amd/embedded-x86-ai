@@ -22,7 +22,9 @@
 #      1d. Installs ROS 2 Jazzy from packages.ros.org if /opt/ros/jazzy is absent,
 #          then ros2_control, the controllers, xacro and the ROS build tools
 #   2. Installs uv (if missing) and creates a uv venv at ./.venv
-#      (--system-site-packages so the ROS 2 Jazzy python stack stays importable)
+#      (--system-site-packages so the ROS 2 Jazzy python stack stays importable);
+#      scripts/ensure_ros2_control.sh then builds topic_based_ros2_control (the
+#      ros2_control hardware side) into the colcon workspace ros_ws/
 #   3. Installs Python deps into the venv:
 #        - PyTorch ROCm wheels for the DETECTED arch (AMD repo)
 #        - LeRobot v0.6.0 from source, without its dependency set, plus the
@@ -31,8 +33,6 @@
 #          LAST (section 4c) so nothing clobbers it; ROCm is never used for
 #          onnxruntime (llama.cpp + torch only)
 #   4. Builds llama.cpp with HIP/ROCm for the DETECTED arch into third_party/
-#      4e. Builds topic_based_ros2_control (the ros2_control hardware side that
-#          talks to the arm servers over topics) into the colcon workspace ros_ws/
 #   5. Downloads the models:
 #        - Gemma 4 E4B-IT GGUF + audio projector, and Silero VAD v6.2.3
 #          (scripts/ensure_voice.sh; the launchers run it too, so a machine
@@ -57,7 +57,6 @@ VENV_DIR="${REPO_ROOT}/.venv"
 THIRD_PARTY="${REPO_ROOT}/third_party"
 MODELS_DIR="${REPO_ROOT}/models"
 LLAMA_DIR="${THIRD_PARTY}/llama.cpp"
-ROS_WS="${REPO_ROOT}/ros_ws"
 
 # --- pinned versions / sources -----------------------------------------------
 # ROCm release installed by section 1b if /opt/rocm is absent (override with
@@ -71,10 +70,6 @@ UBUNTU_CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-noble}")"
 TORCH_SPEC='torch==2.11.0+rocm7.13.0'
 TORCHVISION_SPEC='torchvision==0.26.0+rocm7.13.0'
 TORCHAUDIO_SPEC='torchaudio==2.11.0+rocm7.13.0'
-# Not packaged for Jazzy, so section 4e builds it from this tag (BSD-3), with
-# the patches in patches/topic_based_ros2_control/.
-TOPIC_BRIDGE_REPO="https://github.com/PickNikRobotics/topic_based_ros2_control.git"
-TOPIC_BRIDGE_REF="0.3.0"
 # Installed Ryzen AI directory (wheels plus venv/). Keep it outside this
 # repository. Set before running, e.g.:
 #   export RYZEN_AI_WHEELS=$HOME/ryzen_ai-1.7.1
@@ -504,6 +499,15 @@ if [[ "$SKIP_LLAMA" -eq 0 ]]; then
   log "Building llama.cpp (llama-server) with HIP for ${LLAMA_GFX_ARCH}"
   if [[ ! -d "${LLAMA_DIR}/.git" ]]; then
     git clone https://github.com/ggml-org/llama.cpp.git "$LLAMA_DIR"
+  else
+    # A clone from before Gemma 4 audio is moved forward: the launchers refuse the
+    # llama-server it builds. scripts/ensure_voice.sh holds the commit and that check.
+    LLAMA_NEEDED="$("${REPO_ROOT}/scripts/ensure_voice.sh" --llama-commit)"
+    if ! git -C "$LLAMA_DIR" merge-base --is-ancestor "$LLAMA_NEEDED" HEAD 2>/dev/null; then
+      log "Updating llama.cpp: this clone predates Gemma 4 audio (${LLAMA_NEEDED})"
+      git -C "$LLAMA_DIR" pull --ff-only \
+        || die "Could not update ${LLAMA_DIR}. Move it to ${LLAMA_NEEDED} or newer and run bootstrap again."
+    fi
   fi
   pushd "$LLAMA_DIR" >/dev/null
   # Use the SYSTEM cmake: a pip-installed cmake inside the venv shadows it on

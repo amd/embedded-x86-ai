@@ -189,56 +189,19 @@ class CommandRegistry:
 # steers the choice. The same prompt serves the sound of the microphone (a clip of its last
 # seconds, asked about again and again while people talk) and a typed sentence.
 #
-# The first two paragraphs are those of the working reference (listening_and_seeing,
-# commands.py), with this workshop's line where the reference says "the command's words".
-# For what is no command Gemma writes the word "none", as in the reference. Measured on the
-# real model on 2026-12-13, on the 343 clips the listener sent to Gemma while the twelve
-# sentences of tests/sim/test_voice_live.py were played beside a second voice; every text was
-# asked about the same clips, and 8 of the 10 spoken commands were delivered with each:
-#   Gemma told to write nothing at all for no command     18 commands that nobody had spoken
-#   the same text, with "none" for no command              9
-#   this text                                              3
-#   the reference's own instructions and answer words      5
-# With the object held to a fixed list of names the first two counts did not change, and
-# without the words after the command the count was 4 where it was 3 with them: neither is
-# where the false commands come from.
-#
-# The lines for fetch_block and dance are worded as in the reference ("fetch the cube",
-# "show its dance moves"). Measured the same day on the same clips: with the dance line 9 of
-# the 10 commands were delivered beside the second voice, without it 8 ("show me your best
-# dance moves" was answered gesture_mimic), with 3 commands that nobody had spoken either
-# way; the fetch line changed no count.
-#
-# The two example lines stay: without them 7 of the 10 commands were delivered, not 8 (the
-# same measurement). The first example is a sentence that no test speaks or types: with "grab
-# the water bottle and hand it to me" there, a typed "grab the bottle and hand it to me" was
-# answered with the object "water bottle" (2026-12-12).
-#
-# The pick_place line tells Gemma to write the command without a name when no object is
-# named. Measured on the real model on 2026-12-13 with seven clips of "pick up" alone in a
-# recorded voice, each evaluated from its first token. With the line ending at "after the
-# command." Gemma wrote a pick with an object nobody said ("object", "none") for 4 clips and
-# "none" for 3. Told to answer "none" there, it still wrote such a pick for 6. With this
-# line it wrote pick_place without a name for all 7, and the clips of the 19 other sentences
-# of tests/sim/test_voice_live.py, three of each, were answered as before (57 of 57). The
-# speech session does not deliver a spoken pick without an object (vla_pipeline/llm/voice.py);
-# a typed one reaches the behavior, which asks what to pick up.
-#
-# The "stop" line says the two words together, and "none" for the word alone.
-# tests/sim/test_voice_live.py asks the real model the stop sentences, typed, each also
-# evaluated from its first token: with the server's reuse of earlier requests on, the answer
-# to a typed "stop" changed with what had been asked before (2026-12-12).
-#
-# The "home" line says that the word alone names a place and orders nothing. Measured on the
-# real model on 2026-12-13, typed, each sentence evaluated from its first token: with a line
-# that ended '"home", "rest", and "reset" alone are none', and with the stop line's wording
-# ('For the word "home" alone answer none'), a typed "home" was answered home. With this
-# line it is none, also with the server's reuse on in two orders, and so are "home sweet
-# home" and "i am going home", which were home before. "stop moving" stands in the stop line
-# because it was answered stop with this home line and without it there. With both lines the
-# 14 typed sentences of the two lines, 26 typed sentences that stand in neither, the
-# parser's fifteen, and three clips of each of the 20 spoken sentences of
-# tests/sim/test_voice_live.py in two orders were all answered right.
+# Why some lines are worded as they are; each was settled by asking the real model, and
+# tests/sim/test_voice_live.py holds the sentences:
+# - Gemma writes the word "none" for what is no command. Told to write nothing at all, it
+#   gave twice as many commands nobody had spoken beside a second voice.
+# - The two example lines stay: without them one spoken command in ten more was missed. The
+#   first is a sentence no test speaks or types, because Gemma copied an example's object
+#   into its answer to a similar sentence.
+# - pick_place without a name for "pick up" alone: otherwise Gemma writes an object nobody
+#   said. The speech session does not deliver a spoken pick without an object
+#   (vla_pipeline/llm/voice.py); a typed one reaches the behavior, which asks what to pick up.
+# - The stop and home lines say the two words together and that the word alone is no
+#   command. With other wordings a typed "home" alone was answered home, and the answer to
+#   a typed "stop" changed with what had been asked before.
 INTENT_SYSTEM_PROMPT = """\
 You are the command router for a robot arm on a crowded floor. Other people
 are talking. Ignore background conversation, a second speaker, questions,

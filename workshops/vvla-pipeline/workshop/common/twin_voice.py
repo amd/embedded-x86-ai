@@ -47,13 +47,6 @@ class _Words(str):
     """
 
 
-def keyword_parse(text: str) -> ParsedCommand:
-    """The stand-in for Gemma: match keywords in the text."""
-    d = offline_parse_text(text)
-    params = {"object": d["object"]} if d.get("object") else {}
-    return ParsedCommand(Intent.from_string(d["command"]), params=params, transcript=text)
-
-
 class VoiceCommands:
     """The microphone, the intent parser and the queue of commands.
 
@@ -102,14 +95,9 @@ class VoiceCommands:
         from vla_pipeline.utils.config import load_config
 
         session = open_voice(load_config())
-        session.start(
-            self._utterance, on_level=console.on_level, on_drop=self._dropped, on_heard=self._words,
-        )
+        session.start(self._utterance, on_level=console.on_level, on_heard=self._words)
         if session.error:
             print(f"voice model unavailable ({session.error}) - a keyword match picks the commands")
-            self._parse_fallback = keyword_parse
-        else:
-            self._parse_fallback = None
         return session.parse, session.llm, session
 
     def parse(self, text: str) -> ParsedCommand:
@@ -135,13 +123,6 @@ class VoiceCommands:
         elif self._live.is_set() and words:
             self.console.heard(words)
 
-    def _dropped(self, reason: str) -> None:
-        """Speech that never became a transcript: shown where a transcript would have gone."""
-        if self._listening is not None:
-            print(f"(not heard: {reason})")
-        elif self._live.is_set():
-            self.console.ignored(reason)
-
     def _explain(self, text: str) -> None:
         """Print the command the parser picks for ``text``, and how long it took."""
         ready = command_from_json(text)
@@ -154,7 +135,8 @@ class VoiceCommands:
         cmd = self._parse_intent(text)
         ms = 1000 * (time.perf_counter() - t0)
         who = "Gemma" if self.llm is not None else "The keyword match"
-        if cmd.intent is Intent.UNKNOWN:
+        # By value: the parser is the pipeline's and returns the pipeline's Intent class.
+        if cmd.intent == Intent.UNKNOWN:
             print(f"{who} found no command in it ({ms:.0f} ms).")
             return
         params = ", ".join(f"{k}: {v}" for k, v in (cmd.params or {}).items() if v)

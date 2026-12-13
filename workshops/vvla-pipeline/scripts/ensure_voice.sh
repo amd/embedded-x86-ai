@@ -15,6 +15,7 @@
 #
 #   scripts/ensure_voice.sh                # the models, then the llama-server check
 #   scripts/ensure_voice.sh --models-only  # bootstrap.sh: it builds llama.cpp itself
+#   scripts/ensure_voice.sh --llama-commit # prints the llama.cpp commit Gemma 4 audio needs
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,7 +35,8 @@ MODELS_ONLY=0
 case "${1:-}" in
   "") ;;
   --models-only) MODELS_ONLY=1 ;;
-  *) echo "usage: $0 [--models-only]" >&2; exit 2 ;;
+  --llama-commit) echo "$LLAMA_GEMMA4_AUDIO"; exit 0 ;;
+  *) echo "usage: $0 [--models-only | --llama-commit]" >&2; exit 2 ;;
 esac
 
 [[ -x "$PY" ]] || fail "no venv at ${VENV_DIR} - run ./bootstrap.sh first."

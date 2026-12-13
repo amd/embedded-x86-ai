@@ -395,7 +395,7 @@ VOICE = (FRAME, True)
 NEW_VOICE = [VOICE] * 5 + [WAIT]
 
 
-def _run_session(monkeypatch, pieces, script):
+def _run_session(monkeypatch, pieces, script, on_level=None):
     """The speech session with a stand-in parser and a stand-in microphone.
 
     ``pieces`` is what the microphone hands out: (frame, is it voice) items and ``WAIT``. It
@@ -499,6 +499,7 @@ def _run_session(monkeypatch, pieces, script):
     busy = []
     session.start(
         lambda text: order.append(("command", json.loads(text))),
+        on_level=on_level,
         on_busy=lambda now: (busy.append(now), None if now else answered.release()),
         stop_check=finished.is_set,
         on_heard=lambda words: order.append(("heard", words)),
@@ -584,3 +585,28 @@ def test_after_three_failed_requests_in_a_row_gemma_is_not_asked_any_more(monkey
     )
     assert order == [("asked", 10), ("asked", 15), ("asked", 20)]
     assert busy == [True, False] * 3 and session.transcribing is False
+
+
+def test_the_microphone_level_handed_to_the_console_is_linear(monkeypatch):
+    """The consoles take a linear level (1 is full scale) and turn it into decibels themselves."""
+    # 20 ms of a 1 kHz tone at a tenth of full scale: its level is 0.1 / sqrt(2).
+    tone = np.round(3277 * np.sin(2 * np.pi * 1000 * np.arange(320) / 16000)).astype("<i2").tobytes()
+    levels = []
+    _run_session(monkeypatch, [QUIET, (tone, False)], [], on_level=lambda level, voice: levels.append((level, voice)))
+    assert levels[0] == (pytest.approx(1e-6), False)  # digital silence: the floor
+    assert levels[1] == (pytest.approx(0.1 / 2 ** 0.5, rel=0.03), False)
+
+
+def test_the_notebook_says_so_when_the_parser_finds_no_command(capsys):
+    """The notebook's parser is the pipeline's, with the pipeline's Intent class: its "unknown"
+    is no command there too. The cell that takes one sentence, without a microphone."""
+    from common.twin_voice import VoiceCommands
+
+    voice = VoiceCommands.__new__(VoiceCommands)  # no console, twin or server: only what listen() prints
+    voice.mic = types.SimpleNamespace(error="no input device", kind="gemma4-e4b-it")
+    voice.llm, voice._parse_intent = None, keyword_parse
+    voice.listen(example="what is the weather like today")
+    printed = capsys.readouterr().out
+    assert "The keyword match found no command in it" in printed and "picked" not in printed
+    voice.listen(example="pick up the ball")
+    assert "The keyword match picked: pick_place (object: ball)" in capsys.readouterr().out

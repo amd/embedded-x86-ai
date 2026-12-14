@@ -7889,3 +7889,146 @@ The README's section "Tests" names this run as the last full run, and its
 note on the machine's timer fault now stands below the list of failures,
 because no failure of the last run comes from it. That closes the second
 line under "Not done" above; the other two stand.
+
+<a id="d-2026-12-14-recorded-voice"></a>
+## 2026-12-14 — The fixes of `listening_and_seeing` taken over: the test voice is recorded, a request carries 4.5 s of sound, "none" stands alone, a pick may name no object
+
+The user's words: "~/GitHub/listening_and_seeing has lovely new fixes for the
+voice control with gemma4. read them and apply them in SO-101_SmolVLA_SAM3
+workshop as much as possible", and then, as a goal: "get all
+SO-101_SmolVLA_SAM3 tests passing." This ledger was read in full (7,891
+lines) in the same turn before this section was written. Every number of
+this change is in `TESTING_LEDGER.md`,
+[the entry of this date](TESTING_LEDGER.md#t-2026-12-14-recorded-voice); the
+rules as they now stand are in `SPEC.md`, section 5.1, departure 7. Nothing
+of this day is committed.
+
+**The reference.** `~/GitHub/listening_and_seeing` is the project that
+`voice_intent` became; the entry of 2026-11-27 above took the listening over
+from `voice_intent`. Read for this change: its commits `a844eb0`
+(2026-12-13, "The tests speak in a recorded voice, and all ten spoken
+commands arrive on the NPU and on the graphics.") and `3853d9d` (2026-12-14,
+"Nothing waits in a quiet room any more, and a picture answer is no longer
+cut off."). Its own measurement of twelve spoken sentences was run on this
+machine on 2026-12-13, and its figures stand in the testing ledger beside
+this workshop's.
+
+**What the user decided**, each on a question form of this day:
+
+- The longest sound of one request is 4.5 s; it was 6 s.
+- The recorded voice replaces espeak-ng everywhere, and the listening is
+  measured with the reference's track of twelve sentences.
+- The whole suite is run as the proof.
+- A pick that names no object: "this exact issue was fixed in" the
+  `vvla-pipeline` workshop of this repository, on the branch
+  `gemma4-e4b-it_voice_intent`. That fix (its commit `0b9eda1`) was taken
+  over.
+- Whether the NPU needs more beside a second voice is measured first.
+- Gemma writes "none" without the words heard.
+- The pick entry of the instructions gets the sentence "Never leave out a
+  size or a colour the user says, whatever the object is."
+- The graphics utilization test is changed so that it passes with an editor
+  open on the screen.
+- The expected failure of the SAPIEN bin task stays an expected failure.
+
+**What was changed.**
+
+- **The test voice** (`voice/speech.py`, new `voice/make_voice.py`, new
+  `voice_recordings/`, `voice/espeak_once.py` deleted, `voice/settings.py`,
+  `configs/voice.toml`). A spoken sentence is a sound file, one per sentence:
+  88 of the speaker and 6 of a second speaker, made with LFM2.5-Audio-1.5B, a
+  text-to-speech model of Liquid AI. 31 and 6 of the files are the
+  reference's own; 57 were made here for the sentences only this workshop
+  speaks. `SyntheticVoice.clip` reads the file and puts it into a quiet clip;
+  a sentence without a file is a setup failure that names
+  `python -m so101_smolvla_sam3.voice.make_voice`, which needs a running
+  speech server and starts none. espeak-ng is gone from the code, the
+  settings, the tests and the notebooks; the readiness check asks for the
+  recordings where it asked for the espeak-ng library. With `--spoken` the
+  batch runner (`three_cube_rollout.py`) asks the voice for every sentence
+  before anything is loaded, so a sentence without a recording stops the
+  batch at its start.
+- **The longest sound** (`configs/voice.toml`, `[request]`,
+  `longest_sound_s = 4.5`): one place for the test voice's clip, the
+  notebook's one-sentence recording and a pick that goes on after a pause.
+  The settings `clip_s` and `enough_speech_ms` are gone. The reason is the
+  NPU's 1,024 tokens for a request and its answer together.
+- **The listening** (`voice/continuous.py`, `voice/microphone.py`). Nothing
+  waits in a quiet room any more. A window is handed out only when the part
+  before its cut holds speech that no earlier window held, by the voice
+  detector's word on every frame. A window says how much of it the window
+  before held (`AudioWindow.held_before_s`), and a window that begins with
+  the tail of a sentence already answered is sent from the pause after that
+  tail (`microphone.from_first_pause`).
+- **The answer** (`voice/intents.py`, `voice/client.py`,
+  `voice/examples.py`). "none" stands alone; the words heard follow a command
+  only. A pick may be written without an object (`pick` alone), and the
+  instructions tell Gemma to write it so when the user names none; such a
+  pick is no command (`CommandFilter.judge`, `cube_commands.choose_cube`).
+  The client no longer breaks a "none" answer off, because nothing follows
+  it. The pick entry ends with the user's sentence on size and colour.
+- **The graphics utilization test** (`tests/test_utilization.py`,
+  `tests/utilization_machines.py`): it no longer asks for a reading under
+  10 % before its own load. It asks for at least 50 % inside the load, at
+  least 30 points more than before, and more power than before.
+- **Tests.** New files `tests/test_voice_recordings.py` and
+  `tests/test_spoken_track_score.py`; `tests/spoken_track.py` holds the
+  twelve-sentence track and its scoring; new measurement script
+  `vla_testing/diagnostics/spoken_track_delays.py`. Five test functions of
+  the last commit are gone with the parts they tested and 24 are new; the
+  testing ledger names each. No test was given a skip or an expected-failure
+  mark.
+- **Documents.** `README.md`, `SPEC.md` (departure 7 in section 5.1, an
+  entry in section 2 and dated amendments), `THIRD_PARTY_NOTICES.md` (new
+  section 6), the text of both notebooks.
+
+**What was not taken over**, with the reason beside each in
+`voice/continuous.py`: the reference's signal "someone is talking" for a
+proxy in front of the server, which this workshop does not have; its
+second-answer confirmation, which the reference's own client switches off;
+and `window_since`, which nothing there calls but its own tests.
+
+**What was tried and dropped.**
+
+- The reference's own sentence for a pick without an object, which tells
+  Gemma to answer "none". It changed nothing, in this workshop and in the
+  reference's own setup: "pick up" was still answered with an object nobody
+  had named. The question went to the user before the repository's other
+  workshop had been searched for the same fault; the user answered with the
+  link to the fix there (recorded in `AGENT_MISTAKES.md`).
+- A client that reads every answer to its end, tried for the NPU beside a
+  second voice while a "none" answer still carried words and was broken
+  off. It removed the waiting behind cancelled requests; "none" without
+  words does the same with fewer tokens, so the trial was not kept.
+- Three other wordings for the yellow cylinder (an example with a red pen,
+  with the yellow cylinder, with a red ball), beside the entry as it was.
+  The user chose the rule for every object.
+
+**The licence of the recordings.** The sound files are output of
+LFM2.5-Audio-1.5B, which Liquid AI gives out under its LFM Open License
+v1.0. That licence limits commercial use to those whose annual revenue is
+below 10 million US dollars (its sections 1 and 5). Whether it covers what
+the model produces is a legal question this work does not answer.
+`README.md` and `THIRD_PARTY_NOTICES.md`, section 6, say so, and a copy of
+the licence lies beside the recordings
+(`voice_recordings/LFM-Open-License-v1.0.txt`). This is for the user to
+decide before the recordings are published.
+
+**What this costs a user of the workshop.**
+
+- A sentence of the user's own, spoken without a person, needs a recording
+  first, and no script of the workshop sets the speech server up.
+- A sentence longer than 4.5 s does not fit one request; a long pick is
+  asked about without its oldest part.
+- For a spoken sentence that is no command the tables and the transcript
+  show no words heard.
+- The recordings come with the licence question above.
+
+**What stays weak**, each with its count in the testing ledger: spoken in
+the recorded voice, "next, the … cube goes into the box" is answered "none";
+"grab the bottle and hand it to me" is answered `grip` on the NPU; on the
+NPU the one sentence asked in a 4.5 s clip with the final instructions
+("pick up the small red cube and put it in the box") used 1,020 of the 1,024
+tokens. A person's voice was not measured.
+
+Agent mistakes of this day are recorded in `AGENT_MISTAKES.md`.

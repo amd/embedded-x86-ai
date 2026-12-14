@@ -4231,3 +4231,234 @@ had been offered to the user with its duration; the user's word at 16:15:
 
 That closes the line "Not run: the full suite after the return" above. Still
 not run: the ten-layout three-cube run.
+
+<a id="t-2026-12-14-recorded-voice"></a>
+## 2026-12-14 — The fixes of `listening_and_seeing` taken over: a recorded test voice, 4.5 s of sound per request, "none" without words, a pick without an object; the whole suite passes
+
+The user's words: "~/GitHub/listening_and_seeing has lovely new fixes for
+the voice control with gemma4. read them and apply them in
+SO-101_SmolVLA_SAM3 workshop as much as possible", and then "get all
+SO-101_SmolVLA_SAM3 tests passing." What was changed and why is in
+`DEVELOPMENT_LEDGER.md`,
+[the entry of this date](DEVELOPMENT_LEDGER.md#d-2026-12-14-recorded-voice).
+This ledger was read in full (4,233 lines) in the same turn before this
+section was written, and every figure below was printed in that turn from
+the log, exit file or result file named with it. Checked again afterwards,
+up to 10:29:32 (clock printed with the last check), with this ledger read in
+full once more (4,450 lines) and the doubtful figures printed again from
+their logs. No count or time needed changing. Four places were corrected:
+when the logs were copied; what the token-room script asked; what the
+reference's folders ending in `-first` are; and what the earlier entries say
+about the graphics test and the spoken negation.
+
+All commands ran from `workshops/SO-101_SmolVLA_SAM3` with `PYTHONPATH=src
+.venv/bin/python`; clock times are of this day, from the `started-` and
+`ended-` lines of each log, or the log's file time where it has none (said
+there). The logs, exit files and scratch scripts are in
+`/tmp/so101-las-port/`, which a restart of the machine empties; they were
+copied before 10:27 to `~/.cache/so101-las-port-logs-2026-12-14/` (7 MB). The
+whole-suite runs and the track runs each ran in a tmux session of their own
+with an exit file and a completion event. All speech is the recorded voice
+(below); no person spoke. "NPU" is Gemma 4 E4B under FastFlowLM 1.0.13,
+"integrated graphics" the same model under `llama-server`.
+
+**The recorded voice.** `voice_recordings/speaker/` holds 88 sound files,
+one per sentence, and `voice_recordings/second/` 6 (a second speaker), made
+with LFM2.5-Audio-1.5B, a text-to-speech model of Liquid AI. 31 and 6 of
+them are the reference's own files; the other 57 were made here:
+
+| Job | Clock, exit | Command | Result |
+|---|---|---|---|
+| `record-1` | 07:45:56 to 07:46:50, exit 0 | `/tmp/so101-las-port/record_missing.py`: starts a speech server for that model on the processor (port 8091), asks it for every sentence the tests speak that has no file, stops it | 57 sentences made, 0.71 to 0.90 s each for the first three, "speech server stopped" |
+| the recordings' tests | log written 07:48:04 | `tests/test_voice_recordings.py` (`recordings-1.log`) | **165 passed in 2.04 s**: every sentence that is spoken has its recording, each fits the 4.5 s clip, the same sentence is the same sound every time, a sentence without a recording fails and names what makes one |
+
+**A pick that names no object ("pick up", "pick up the"), before and after.**
+33 sentences per pass: 15 typed and 12 spoken that must give no command (the
+two above among them), 3 typed and 3 spoken picks that must stay picks. Two
+passes on the NPU (in order, reversed), three on the integrated graphics
+(each sentence from the first token with the server's reuse off, then in
+order, then reversed). Scripts `no_command_check.py`, `no_command_check_2.py`
+and `reference_pick_check.py` in the log folder.
+
+| Instructions and answer form | Log; requests, seconds | The two sentences without an object | Everything else |
+|---|---|---|---|
+| as ported, before any change for this (3,112 characters) | `check-npu-old-1.log`, 07:57:10 to 07:58:51; 66, 100.6 s | NPU spoken: a pick of "ball" in both passes; typed: right in order, "pick up" a pick of "bottle" reversed | right |
+| the same | `check-igpu-old-1.log`, 07:55:51 to 07:56:50; 99, 58.0 s | integrated graphics: a pick of "ball", "cube" or "blue cube" in every pass, typed and spoken | right |
+| with the reference's sentence that tells Gemma to answer "none" (3,172 characters) | `check-npu-new-1.log`, 08:01:16 to 08:02:58; 66, 101.8 s | NPU: a pick of "cube", "ball" or "pen" in every pass, typed and spoken | right |
+| the same | `check-igpu-new-1.log`, 08:00:18 to 08:01:16; 99, 57.3 s | integrated graphics: the same, every pass | right |
+| the reference project itself (`~/GitHub/listening_and_seeing`, its own client, instructions and grammar), with its sentence (2,783 characters) and without (2,723) | `refcheck-npu-1.log`, 08:05:40 to 08:06:23; 16, 42.5 s. `refcheck-igpu-1.log`; 24, 23.0 s | 0 of 4 right on the NPU and 0 of 6 on the integrated graphics, with the sentence ("cube", "pen") and without ("ball", "cube") | the picks with an object right, 4 of 4 and 6 of 6 |
+| **as it is now**: "none" alone; a pick may be written without an object (3,225 characters) | `check2-npu-2.log`, log written 09:44:49; 66, 80.7 s | written as a pick without an object 8 of 8 times; no command | 13 of 13 typed and 10 of 10 spoken "none" in both passes, the picks 3 of 3 |
+| the same | `check2-igpu-2.log`, log written 09:43:21; 99, 47.2 s | 12 of 12 times | all 18 summary lines without a wrong row |
+
+So the reference's sentence does not close the fault, in this workshop or
+in the reference itself; the shape of the answer does. The fix is the one
+of this repository's `vvla-pipeline` workshop, to which the user pointed.
+
+What "none" alone costs and saves on the NPU, seconds per request, median:
+a typed sentence that is no command 0.63 and 0.64 (1.11 and 1.12 with the
+words heard after "unknown"); a spoken one 1.22 and 1.24 (1.74 and 1.72).
+FastFlowLM's own count for the 66 requests of `check2-npu-2.log`: prompt 877
+to 1,000 tokens, 4 to 15 tokens written, at most 1,014 of 1,024 used, every
+request ended by itself ("finish stop").
+
+**How much sound fits on the NPU.** A request and its answer share 1,024
+tokens there. `token_room.py` asks three spoken sentences: "pick up the
+small red cube and put it in the box" (3.16 s of speech), "take the small
+blue cube to the bin" and "stop robot". Read from FastFlowLM's log:
+
+| Clip | Instructions | Request | Answer | Used | Ended |
+|---|---|---|---|---|---|
+| 6 s (`token-room-1`, log written 07:22:02, before the change) | 842 tokens | 1,009 each | 16, 16 and 7 tokens for the three sentences | 1,024, 1,024 and 1,015 of 1,024 | the first two cut off at the limit ("finish length"); the first was heard as "pick up the small red cube and put it" |
+| 4.5 s (`token-room-2`, log written 09:45:21, the final instructions) | 870 | 1,000 | 21 | 1,020 of 1,024 | by itself ("finish stop"). The first sentence only: after it the script stopped at a print line of its own that names a setting which no longer exists (`clip_s`), so the other two were not asked and the words heard were not printed |
+
+**Size and colour for every object.** The voice notebook's typed table was
+at 29 of 30 on the NPU since 2026-11-27 ("pick up the yellow cylinder" gave
+`cylinder`). Five wordings of the pick entry, each asked with the 21 typed
+sentences of the notebook's kind and 15 probes (`pick_wordings.py`,
+`wordings-npu-1.log`, 180 requests in 251.9 s, NPU):
+
+| Wording | Instructions pinned | The 21 | The 15 probes |
+|---|---|---|---|
+| as it was | 862 tokens | 20 (the cylinder without "yellow") | 15 |
+| an example with a red pen | 867 | 20 (the same) | 14 ("put the cube in the box" became "blue cube") |
+| an example with the yellow cylinder | 867 | 21 | 15 |
+| **"Never leave out a size or a colour the user says, whatever the object is."** (the user's choice) | 870 | 21 | 15 |
+| an example with a red ball | 867 | 20 (the same) | 15 |
+
+**Twelve sentences into the listening session** (the reference's track: ten
+commands, a negation and a question, 141.5 s; the session's windows are 3 s,
+its longest sound 4.5 s). `vla_testing/diagnostics/spoken_track_delays.py
+<backend> <quiet|talk> <folder>` plays the recordings in real time into the
+real `Listener` and the real server; "talk" mixes the second speaker in at
+-20 dB, who does not stop talking. Seconds from a command's last word to its
+call, least / median / most; in every run below all 10 commands were
+delivered, no false command, no microphone overflow (`summary.json` of each
+run's folder):
+
+| Run | Instructions | NPU, quiet | NPU, second voice | Integrated graphics, quiet | Integrated graphics, second voice |
+|---|---|---|---|---|---|
+| 1, logs written 08:14:55 to 08:23:10 | with the "none" sentence, the old answer form | 1.24 / 1.38 / 1.82 | 1.67 / 2.25 / 4.05 | 0.33 / 0.35 / 0.47 | 0.25 / 0.43 / 0.62 |
+| a trial, 08:49:04 to 08:51:39 (`track_read_to_end.py`): the client reads every answer to its end instead of breaking off the ones the listener does not want | the same | | 1.43 / 1.96 / 2.52 | | |
+| 2, `track-2.sh`, 09:08:27 to 09:18:32, exit 0 | "none" alone, a pick without an object | 1.23 / 1.38 / 1.78 | 1.50 / 1.89 / 2.99 | 0.34 / 0.36 / 0.48 | 0.28 / 0.42 / 0.63 |
+| **3, `track-3.sh`, 10:04:20 to 10:14:26, exit 0: the final instructions** | with the size-and-colour sentence | **1.23 / 1.38 / 1.79** | **1.49 / 1.85 / 2.94** | **0.33 / 0.36 / 0.47** | **0.23 / 0.43 / 0.63** |
+| the reference on this machine, 2026-12-13 (`/tmp/las-goal-20261213/*/summary.json`) | its own | 1.33 / 1.36 / 1.80 | 1.41 / 1.63 / 2.49 | 0.39 / 0.44 / 0.57 | 0.30 / 0.46 / 0.71 |
+
+The reference's row is its voice alone (the folders `npu-quiet`, `npu-show`,
+`llama-quiet`, `llama-show`; 12, 104, 12 and 281 voice requests). It also
+ran the NPU track with picture questions asked beside the voice, a part this
+workshop does not have (the folders `npu-quiet-first` and `npu-show-first`,
+61 and 1 picture requests): 1.22 / 1.48 / 2.38 and 1.42 / 1.77 / 2.49.
+
+FastFlowLM's log of run 3 on the NPU: in the quiet room 13 requests, all
+ended by themselves; beside the second voice 103 requests, 102 ended by
+themselves and 1 was cancelled, one line "request queued"; 90 of the 103
+answers were 4 tokens long ("none"); the instructions took 870 tokens, a
+request 903 to 962, the longest answer 21, the fullest request 982 of 1,024.
+In run 1, where a "none" answer still carried the words heard and was
+broken off by the client, the slowest command beside the second voice came
+after 4.05 s: of that run's 90 requests FastFlowLM cancelled 79, and 63
+lines say "request queued". In the trial that reads every answer to its end:
+72 requests, none cancelled, none queued. In run 2 as in run 3: 103
+requests, 1 cancelled, 1 queued.
+
+**The live listening tests** (`tests/test_gemma_listening_integration.py`:
+a stand-in microphone plays the recorded speaker, the real `Listener`, the
+real server). In the second whole-suite run below, from a request's start
+to the delivery of its command: integrated graphics 0.23, 0.14, 0.14 and
+0.17 s; NPU 1.33, 0.99, 1.00 and 1.02 s. The new test
+`test_half_a_command_gives_nothing_until_it_is_finished_and_a_negation_gives_nothing`:
+"pick up", a pause, "the ball" gives a window of 1.50 s answered as a pick
+without an object, which is no command, then a window of 2.98 s answered as
+the pick of the ball, delivered once (0.21 s after its request began on the
+integrated graphics, 1.19 s on the NPU); the negation after it gives
+nothing. Alone before the suite (`listen-2.log`, written 09:07:26): 4 passed
+in 87.78 s.
+
+**The whole suite.** Command, the README's:
+`env DISPLAY=:0 PYTHONPATH=src .venv/bin/python -m pytest tests -v --tb=short -rA -s`.
+
+| Job | Clock, exit | Result |
+|---|---|---|
+| `suite-1` (`suite-1.log`) | 08:25:20 to 08:42:37, exit 1, 1,035.07 s | 507 tests: **502 passed, 4 failed, 1 expected failure** |
+| `suite-2` (`suite-2.sh`, `suite-2.log`, limit 2,070 s) | 09:46:21 to 10:02:26, exit 0, 963.04 s | 512 tests: **511 passed, 1 expected failure, none failed, none skipped** |
+
+The four failures of `suite-1`, and what became of each:
+
+- `test_a_pick_that_names_no_object_is_no_command_typed_and_spoken` on both
+  backends: "pick up" and "pick up the" were answered as picks. This is the
+  fault of the table above; the test is now
+  `test_a_pick_that_names_no_object_names_none_typed_and_spoken` and passes
+  on both.
+- `tests/test_voice_notebook.py`, the typed table at 29 of 30 on the NPU.
+  With the size-and-colour sentence: typed 30 of 30.
+- `test_graphics_utilization_and_power_rise_inside_a_rocm_load` stopped at
+  its own check that the graphics are under 10 % busy before its load
+  (20.0 % busy, with the editor open on the screen; the same stop is in the
+  entries of 2026-12-01 with 12.0 % and of 2026-12-09 with 23.0, 24.0 and
+  18.0 %). On the user's word the test no longer asks for an idle
+  screen: it asks for at least 50 % inside its load, at least 30 points
+  more than before, and more power. In `suite-2`: 19.0 % and 8.419 W before,
+  91.0 % and 20.13 W inside.
+
+The three failures every whole run had from 2026-11-27 to 2026-12-09 (the
+spoken cube test on both backends, the notebook's typed table) are gone
+with them. The expected failure is the known one,
+`test_real_sapien_bin_task_does_not_place_the_cube_into_the_resting_hand`
+(the bin tasks place the cube where the resting hand is on 12 of 200 seeds
+with the 40 mm cube and 3 of 200 with the 20 mm cube); on the user's word it
+stays an expected failure.
+
+From `suite-2`, the 37 sentences of the cube test (30 picks, 7 that must
+move nothing), seconds least / median / most:
+
+| Backend, how | As they should be | To the end of the answer | To the complete call |
+|---|---|---|---|
+| integrated graphics, typed | 37 of 37 | 0.16 / 0.39 / 0.48 | 0.10 / 0.20 / 0.25 |
+| integrated graphics, recorded voice | 34 of 37 | 0.27 / 0.49 / 0.60 | 0.22 / 0.31 / 0.34 |
+| NPU, typed | 37 of 37 | 0.63 / 1.49 / 1.81 | 0.47 / 0.79 / 0.86 |
+| NPU, recorded voice | 35 of 37 | 1.22 / 2.16 / 2.55 | 1.06 / 1.38 / 1.47 |
+
+- The spoken misses are one wording, "next, the … cube goes into the box",
+  answered "none": red, green and blue on the integrated graphics, red and
+  blue on the NPU. Nothing moves. In `suite-1` the same wording was refused
+  for red and blue on both backends and right for green.
+- The spoken question "is the red cube in the box" and the negation "do not
+  pick up the red cube" are refused on both backends, in `suite-1` already.
+  With espeak-ng the question moved the red cube in every entry from
+  2026-11-22 to 2026-12-09, and the negation in the entries up to
+  2026-11-24. The recorded voice with the instructions of 2026-11-27
+  was not run on these two sentences, so which of the two changes it is was
+  not separated.
+- No spoken sentence gave another cube than the one it names: 27 of 30
+  picks gave their cube on the integrated graphics and 28 of 30 on the NPU,
+  the others nothing. The "blue cube" answers the integrated graphics gave
+  from 2026-11-27 to 2026-12-09 were not seen.
+- The voice notebook on the NPU: typed 30 of 30; spoken 29 of 30 (1.26 /
+  1.60 / 2.58 s; reported, not required). The one wrong, from the executed
+  notebook: "grab the bottle and hand it to me", heard word for word and
+  answered `grip`.
+
+**The tests themselves.** At the last commit (`a155311`) the test files
+held 284 test functions, now 303; pytest collected 333 tests on 2026-12-09
+and 512 now (the recordings' tests run once per sentence).
+
+- Gone, 5, each with the part it tested: the espeak-ng test
+  `test_a_sentence_sounds_the_same_whatever_the_voice_said_before_it`
+  (`tests/test_voice_commands.py`), and four of
+  `tests/test_voice_continuous.py` for the wait in a quiet room and its two
+  settings, which the reference removed
+  (`test_a_click_followed_by_silence_still_wakes_nothing_with_enough_speech_set`,
+  `test_a_sentence_soon_after_another_is_not_held_back`,
+  `test_the_first_syllable_of_a_sentence_wakes_nothing_its_pause_or_enough_speech_does`,
+  `test_where_the_talk_never_stops_every_bit_of_new_speech_ends_the_wait_as_without_the_setting`).
+- New, 24: 8 in `tests/test_voice_recordings.py`, 9 in
+  `tests/test_voice_continuous.py`, 3 in `tests/test_voice_commands.py`, 2
+  in `tests/test_spoken_track_score.py`, and one each on the real servers
+  in `tests/test_gemma_cube_commands_integration.py` and
+  `tests/test_gemma_listening_integration.py`.
+- No test was given a skip or an expected-failure mark.
+
+Not measured: a person's voice and the real microphone; any figure of the
+track more than three times, and the reference's own figures on this day;
+the ten-layout three-cube run; the notebooks by hand. Nothing of this day
+is committed.

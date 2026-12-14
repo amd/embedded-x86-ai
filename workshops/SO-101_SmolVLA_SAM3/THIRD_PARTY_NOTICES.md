@@ -141,3 +141,35 @@ and 4.
   its own. Whether that statement covers this model, and whether a
   recording of a scene that contains it is affected, was not settled here.
   It is put to the legal review.
+
+## 6. The test voice's recordings: a second open question
+
+Written on 2026-12-14.
+
+- **Files:** `voice_recordings/speaker/` (88 sound files) and
+  `voice_recordings/second/` (6 sound files), each named after the sentence
+  it holds; and the licence text `voice_recordings/LFM-Open-License-v1.0.txt`.
+- **What they are:** sentences spoken by a text-to-speech model, not by a
+  person: LFM2.5-Audio-1.5B of Liquid AI, in its voices "US male" (the
+  speaker) and "UK female" (the second voice). 31 of the speaker's files, the
+  6 of the second voice and the licence text were copied on 2026-12-14 from
+  the project `~/GitHub/listening_and_seeing` (its `tests/voice/`, commit
+  `3853d9d`); the other 57 were made here on that day with
+  `src/so101_smolvla_sam3/voice/make_voice.py`.
+- **Licence:** kept under the model's licence, the LFM Open License v1.0,
+  as the project they were taken over from keeps them. Read in the copy
+  beside the files on 2026-12-14:
+  - section 4 asks that a copy of the licence goes with every copy (it is
+    beside the files) and that changed files say so;
+  - sections 1 and 5 grant commercial use only to a legal entity whose
+    annual revenue is below 10 million US dollars; a non-profit
+    organization's research use is not bound by that figure.
+- **Changed here:** nothing in the copied files. A recording as
+  `make_voice.py` stores it is the model's sound without the quiet before
+  and after the sentence, at 16 kHz, its loudest sample at half of full
+  scale.
+- **The question:** whether a sound the model made is "the Work or a
+  Derivative Work" in the licence's sense, so that the limit on commercial
+  use reaches the recordings, was not settled here. It is put to the legal
+  review. The model itself is not in this repository and no script here
+  downloads it.

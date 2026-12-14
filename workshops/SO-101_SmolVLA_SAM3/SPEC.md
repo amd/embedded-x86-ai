@@ -22,7 +22,10 @@ built" above was true on 2026-11-21 and is not any more.
   2026-11-22. What changed after that is in section 2 (its entries from
   2026-11-22, late evening, to 2026-11-23) and in section 5.1, departure 6
   (2026-11-27: the answer as plain words, listening without an end-of-speech
-  event). Where an older passage and departure 6 disagree, departure 6 holds.
+  event) and departure 7 (2026-12-14: the test voice as recordings, the
+  listening rules of `listening_and_seeing`, "none" without words, a pick
+  without an object). Where an older passage and a later departure disagree,
+  the later departure holds.
 
 Changed 2026-11-21, after 15:44, on the user's decision of 15:43: task 3
 is driven by two commands, "learn the stack" and "rebuild the stack",
@@ -238,6 +241,28 @@ Terms used throughout:
   were replaced on 2026-11-27: the answer is a line of plain words, and the
   session listens without an end-of-speech event; `end_silence_ms` is gone
   (section 5.1, departure 6).
+- 2026-12-14 (the user: "~/GitHub/listening_and_seeing has lovely new fixes
+  for the voice control with gemma4. read them and apply them in
+  SO-101_SmolVLA_SAM3 workshop as much as possible."), with the user's
+  answers to the question forms of that day. What was built is section 5.1,
+  departure 7.
+  - The longest sound one request carries is 4.5 s, where it was 6 s
+    (`longest_sound_s` in `configs/voice.toml`).
+  - The recorded voice of that project replaces espeak-ng everywhere: in
+    the tests, the batch runner's `--spoken`, the voice notebook and the
+    listening measurement.
+  - A pick that names no object: the user pointed to the fix of this
+    repository's `vvla-pipeline` workshop on the branch
+    `gemma4-e4b-it_voice_intent` ("this exact issue was fixed in" that
+    workshop), and that fix was taken over.
+  - Gemma writes "none" without the words heard; the words follow a command
+    only.
+  - The instructions get the sentence "Never leave out a size or a colour
+    the user says, whatever the object is."
+  - Two decisions about the test suite: the test of the utilization table's
+    graphics row no longer asks for an idle screen before its load; and the
+    expected failure of the SAPIEN bin tasks (the cube placed where the
+    resting hand is) stays an expected failure and is reported as one.
 
 <a id="s-3-the-principle"></a>
 ## 3. The principle
@@ -473,6 +498,16 @@ on the integrated graphics typed 30 of 30 and spoken 28 of 30
 (TESTING_LEDGER.md, 2026-11-27). The test still requires the typed count to
 be complete, so it fails on the NPU.
 
+Amendment, 2026-12-14 (5.1, departure 7). The test passes on the NPU: typed
+30 of 30, since the instructions say never to leave out a size or a colour
+("pick up the yellow cylinder" keeps "yellow"). The spoken column is the
+recorded voice, one clip of 4.5 s per sentence: 29 of 30 on the NPU in the
+full suite's run of that day; the one wrong is "grab the bottle and hand it
+to me", heard word for word and answered `grip`. A sentence that is no
+command has no words heard in the spoken columns: Gemma writes "none" alone.
+The notebook's section 6, one sentence from the microphone, records 4.5 s.
+Detail: [`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-12-14-recorded-voice).
+
 <a id="s-4-7-sentences-through-gemma-to-the-three-cube-test"></a>
 ### 4.7 Sentences through Gemma to the three-cube test
 
@@ -505,6 +540,18 @@ of the 7 sentences that should move nothing was refused; in the
 synthetic voice, 34 of the 37, and two of the three misses are a
 question and a negation that became a pick of the red cube (section
 10). The ten-layout run with typed sentences is in the testing ledger.
+
+Amendment, 2026-12-14 (5.1, departure 7). The synthetic voice is recordings
+now, one sound file per sentence, and its clip is 4.5 s long. A sentence
+that has no recording stops the runner before anything is loaded, with a
+message that names what makes one. Measured in the full suite's run of that
+day: typed 37 of 37 on both backends; spoken 35 of 37 on the NPU and 34 of
+37 on the integrated graphics. The misses are one wording, "next, the red
+cube goes into the box", answered "none" (all three colours on the
+integrated graphics, red and blue on the NPU); the question and the
+negation are refused on both. No spoken sentence gave another cube than the
+one it names. Detail:
+[`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-12-14-recorded-voice).
 
 ### 4.8 The live demo notebook, on the same pick-and-place loop
 
@@ -814,6 +861,81 @@ flowchart LR
        cube"); a colour can be left out ("pick up the yellow cylinder",
        typed, gives `cylinder` on the NPU, so the voice notebook's typed
        table is 29 of 30).
+  7. The test voice, the listening rules and two changes to the answer,
+     2026-12-14, on the user's request to apply the fixes of
+     `~/GitHub/listening_and_seeing` (the project that `voice_intent`
+     became; its commits `a844eb0` and `3853d9d`) and the user's answers
+     of that day (section 2, its last entry). Measurements:
+     [`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-12-14-recorded-voice).
+     - **The test voice is recorded.** Every sentence that is spoken
+       without a person is a sound file in `voice_recordings/`, made with
+       LFM2.5-Audio-1.5B, a text-to-speech model of Liquid AI
+       (`voice/speech.py` reads it, `voice/make_voice.py` makes one).
+       espeak-ng is gone from the code, the tests and the notebooks. A
+       sentence without a recording is a setup failure that names the
+       module which makes one. The recordings are under that model's
+       licence, which limits commercial use (`THIRD_PARTY_NOTICES.md`,
+       section 6).
+     - **The longest sound of a request is 4.5 s** (`longest_sound_s` in
+       the `request` section of `configs/voice.toml`, the one place for
+       it): the test voice's clip, the notebook's one-sentence recording,
+       and a pick command that goes on after a pause, which is asked about
+       with the earlier window in front. It was 6 s. On the NPU a request
+       and its answer share 1,024 tokens; with 6 s of sound two of three
+       answers were cut off at that limit.
+     - **The listening.** Nothing waits in a quiet room any more: the
+       sentence of departure 6 "Only the first window after a second of
+       silence waits for the speaker's next short pause" no longer holds.
+       A window is handed out only when the part before its cut holds
+       speech that no earlier window held, by the voice detector's word on
+       every frame; so the silence in front of a sentence that has just
+       begun is not sent. A window that begins with the tail of a sentence
+       which the window before held to its end is sent from the pause
+       after that tail (`AudioWindow.held_before_s`,
+       `microphone.from_first_pause`). Not taken over, with the reason for
+       each in `voice/continuous.py`: that project's signal for a proxy in
+       front of the server, its second-answer confirmation, and a function
+       only its tests call.
+     - **"none" stands alone.** A sentence that is no command is answered
+       with the word "none" and nothing after it; the words heard follow a
+       command only (`pick red cube box: put the red cube in the box`,
+       `stop: stop robot`, `none`). The listener had no use for the words
+       of such an answer and broke the answer off, and FastFlowLM then
+       made the next request wait while it cancelled. Consequence, known
+       to the user when choosing it: for a spoken sentence that is no
+       command, the tables and the transcript show no words heard. This
+       narrows the requirement of 2026-11-21, 15:57 ("What the user is
+       shown" below) to sentences of which Gemma made a command; a typed
+       sentence is shown as typed.
+     - **A pick without an object.** "pick up", said or typed without an
+       object, was answered with an object nobody had named (a ball, a
+       cube, a pen) on both backends, because the answer's shape could not
+       hold a pick without one. Now the shape can (`pick` alone), and the
+       instructions say: 'When the user names no object ("pick up"),
+       answer "pick" without an object.' Such a pick is no command: the
+       listening session does not deliver it (`CommandFilter.judge`), and
+       `cube_commands.choose_cube` refuses it. Said in two halves ("pick
+       up", a pause, "the ball"), the command comes once, from the window
+       that holds the object. This is the fix of the `vvla-pipeline`
+       workshop of this repository (branch `gemma4-e4b-it_voice_intent`,
+       commit `0b9eda1`). The sentence of `listening_and_seeing` for the
+       same case, which tells Gemma to answer "none", was tried first and
+       changed nothing, here or in that project's own setup.
+     - **Size and colour for every object.** The pick entry of the
+       instructions ends: "Never leave out a size or a colour the user
+       says, whatever the object is." It closes the weak point of
+       departure 6 with the yellow cylinder.
+     - **What stays weak, measured that day:** spoken in the recorded
+       voice, "next, the red cube goes into the box" is answered "none"
+       (five of six askings over both backends); "grab the bottle and hand
+       it to me" is answered `grip` on the NPU. The leak of an example's
+       colour named in departure 6 was not seen with the recorded voice
+       (no spoken pick was answered with another colour than the one
+       said, one run per backend). On the NPU the instructions take 870 of
+       the 1,024 tokens and 4.5 s of sound 130; the longest answer of the
+       tests is 21 tokens, and FastFlowLM counted 1,020 of 1,024 for that
+       request. A longer sentence heard, or one more sentence in the
+       instructions, cuts the answer off.
 - The grammar file today allows ten commands and an object of at most
   two words (`config/intent.gbnf`). Draft 1 of this spec extended it to
   more fields: command (pick, stack, learn the stack, rebuild the
@@ -1253,6 +1375,17 @@ section 5.2. Pass counts are still the user's (decision 4). Detail:
   colour and are refused. On the integrated graphics the question gives the
   red cube and two picks are answered "blue cube", a colour an example of
   the instructions names. The spoken test is red on both backends.
+  Amendment, 2026-12-14 (5.1, departure 7): with the recorded voice the
+  spoken test is green on both backends. The question and the negation are
+  answered "none" and refused, and no spoken sentence gives another cube
+  than the one it names (35 of 37 as they should be on the NPU, 34 on the
+  integrated graphics; the misses are picks answered "none", which move
+  nothing). The question and the negation were refused already in that day's
+  first full run, with the recorded voice and with the old form of the
+  answer; the only change to the instructions by then was a sentence about
+  a pick that names no object. The recorded voice with the instructions of
+  2026-11-27 unchanged was not run on these two sentences, so the voice's
+  sound is the likely cause and not a measured one.
 - On the NPU the typed "stop robot" is `unknown`, not `stop`, with and
   without the schema and on both FastFlowLM tags; spoken, the same
   sentence is `stop` there (3 of 3 in the synthetic voice); on
@@ -1337,6 +1470,17 @@ section 5.2. Pass counts are still the user's (decision 4). Detail:
   word on the NPU (TESTING_LEDGER.md, 2026-11-27). What stays: the same
   command said twice within one window length is delivered once. Not
   measured: a person's voice.
+  Changed again on 2026-12-14 (5.1, departure 7): nothing waits in a quiet
+  room, the earlier window that is put in front of a pick that goes on
+  reaches back 4.5 s at most (it was 6 s), and "pick up", a pause, "the
+  ball" is delivered once, as a pick of the ball. Measured on a track of
+  twelve recorded sentences, ten of them commands, played into the
+  listening session: all ten delivered and no false command in each of four
+  runs; the call came 1.23 to 1.79 s after a command's last word on the NPU
+  in a quiet room and 1.49 to 2.94 s beside a second voice that does not
+  stop talking; on the integrated graphics 0.33 to 0.47 s and 0.23 to
+  0.63 s. What stays: a pick sentence longer than 4.5 s is asked about
+  without its oldest part. Still not measured: a person's voice.
 - Everything here is for the twin. Nothing is measured on the real arm.
 
 <a id="s-11-decisions-that-are-the-users"></a>

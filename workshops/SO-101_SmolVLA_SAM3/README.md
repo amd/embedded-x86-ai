@@ -79,8 +79,8 @@ skips stage 1.
 
 | Stage | Input | What happens | Model or program |
 |---|---|---|---|
-| 1. Listen to the environment | The microphone's sound, in frames of 20 ms | Silero's network, convolution layers followed by an LSTM (long short-term memory, a recurrent layer), does VAD (voice activity detection): it gives every frame a probability of speech. A buffer keeps the newest sound and which speech no request has held yet. Nothing waits for the speaker to stop: whenever Gemma is free it gets the newest 3 s, cut at the speaker's last short pause, and only when new speech has arrived. (The batch runner's synthetic voice sends one 6 s clip per sentence instead.) | Silero VAD 6.2.3, on the CPU (ONNX Runtime), `src/so101_smolvla_sam3/voice/microphone.py`; the buffer is a program, `src/so101_smolvla_sam3/voice/continuous.py` |
-| 2. Understand the command | The sound from stage 1, or the typed sentence | Gemma 4 answers in one fixed shape, a line of plain words: the command with its object and place (`pick red cube box`), a colon, and what it heard. The words an object and a place can be made of are a closed list (`src/so101_smolvla_sam3/voice/intents.py`); the shape is held by a pattern in the request. A command is delivered once per spoken sentence, `stop` every time. `stop` is recognised and shown; it does not interrupt a pick that is running (`SPEC.md`, section 10). | Gemma 4 E4B, run by FastFlowLM on the NPU (the neural processing unit), through this workshop's voice client, `src/so101_smolvla_sam3/voice/`. The integrated graphics is the other choice: [Configuration](#configuration) |
+| 1. Listen to the environment | The microphone's sound, in frames of 20 ms | Silero's network, convolution layers followed by an LSTM (long short-term memory, a recurrent layer), does VAD (voice activity detection): it gives every frame a probability of speech. A buffer keeps the newest sound and which speech no request has held yet. Nothing waits for the speaker to stop: whenever Gemma is free it gets the newest 3 s, cut at the speaker's last short pause, and only when that part holds speech no earlier request held. The silence in front of a sentence that has just begun is not sent. (The batch runner's test voice, one recording per sentence, sends one 4.5 s clip per sentence instead.) | Silero VAD 6.2.3, on the CPU (ONNX Runtime), `src/so101_smolvla_sam3/voice/microphone.py`; the buffer is a program, `src/so101_smolvla_sam3/voice/continuous.py` |
+| 2. Understand the command | The sound from stage 1, or the typed sentence | Gemma 4 answers in one fixed shape, a line of plain words: the word `none` alone when the sentence is no command; otherwise the command with its object and place (`pick red cube box`), a colon, and what it heard. The words an object and a place can be made of are a closed list (`src/so101_smolvla_sam3/voice/intents.py`); the shape is held by a pattern in the request. A pick that names no object yet ("pick up") is written as `pick` alone and is no command: nothing is delivered until the object has been said. A command is delivered once per spoken sentence, `stop` every time. `stop` is recognised and shown; it does not interrupt a pick that is running (`SPEC.md`, section 10). | Gemma 4 E4B, run by FastFlowLM on the NPU (the neural processing unit), through this workshop's voice client, `src/so101_smolvla_sam3/voice/`. The integrated graphics is the other choice: [Configuration](#configuration) |
 | 3. Choose the cube | Gemma's fields | The one colour in the object field selects the cube. "The cube", "red ball", two colours, a question or another command are refused and nothing moves. The place is recorded but not used, because a pick always ends in the bin. | `src/so101_smolvla_sam3/cube_commands.py` |
 | 4. Outline the cubes | Both camera pictures, each time SmolVLA plans (every 50 steps) | SAM 3 outlines everything that matches the phrase "cube"; the colour inside an outline tells which cube it is. | SAM 3, `sam3-tracker-rocm` compiled with MIGraphX, in `.venv-sam3` |
 | 5. Hide the other cubes | The chosen cube and SAM 3's outlines | The two cubes the command does not name are painted over with the empty table and bin, in the top and the wrist picture. | `src/so101_smolvla_sam3/picture_editor.py` |
@@ -118,17 +118,20 @@ Measured on ten random layouts (three commands each, `TESTING_LEDGER.md`,
 
 Typed, all 30 phrasings (ten per colour: pick up, put, grab, place, move,
 take; box, bin, container or no place; with fillers) gave their cube, and all
-7 sentences that should move nothing were refused. In a synthetic voice 34 of
-the 37 give what they should, on both backends (33 on the integrated graphics
-in the full suite's run; measured again on 2026-11-27 with the plain-word
-answer,
-[the ledger](TESTING_LEDGER.md#t-2026-11-27-plain-words-and-continuous-listening)).
-On the NPU two picks lose their colour and are refused, and a question ("is
-the red cube in the box") becomes a pick of the red cube; the negation ("do
-not pick up the red cube"), which also picked red until then, is refused. On
-the integrated graphics two picks are answered "blue cube", and the same
-question picks red. That is a known weak point of the spoken form (`SPEC.md`,
-section 10), held by a test that stays red until it is fixed.
+7 sentences that should move nothing were refused. Spoken in the test's
+recorded voice (one sound file per sentence in `voice_recordings/`, made with
+LFM2.5-Audio-1.5B, a text-to-speech model of Liquid AI; no person spoke
+them), 35 of the 37 give what they should on the NPU and 34 on the integrated
+graphics (the full suite's run of 2026-12-14,
+[the ledger](TESTING_LEDGER.md#t-2026-12-14-recorded-voice)). The sentences
+that fail are of one wording, "next, the red cube goes into the box": it is
+answered "none" for all three colours on the integrated graphics and for red
+and blue on the NPU, so no cube moves. No spoken sentence moved a cube it does
+not name: the question ("is the red cube in the box") and the negation ("do
+not pick up the red cube") are refused on both backends. Until 2026-12-14 the
+test voice was the espeak-ng synthesiser; with it 34 of the 37 were right on
+both backends, and that question was read as a pick of the red cube
+([the ledger](TESTING_LEDGER.md#t-2026-11-27-plain-words-and-continuous-listening)).
 
 To run it (the SAPIEN twin and the SAM 3 environment set up; with
 `--sentences`, also the voice path, `./scripts/setup_voice.sh` in the
@@ -145,7 +148,9 @@ the run):
 # your own sentences: a JSON list of layouts, each a list of sentences
 ./scripts/run_sapien_rollout.sh --task pick-place-three-cubes --pictures others-painted \
   --outlines sam3 --sentences my_sentences.json --count 1
-# the same sentences said by the synthetic voice
+# the same sentences said by the test's recorded voice. A sentence of your own needs its
+# recording first (the run stops before anything is loaded and names the sentence):
+# src/so101_smolvla_sam3/voice/make_voice.py makes one
 ./scripts/run_sapien_rollout.sh --task pick-place-three-cubes --pictures others-painted \
   --outlines sam3 --sentences built-in --spoken --count 1
 ```
@@ -237,8 +242,8 @@ Three limits that this workshop measured:
 
 - SmolVLA alone does not choose between objects by the sentence
   ([Why SAM 3 is needed](#why-sam-3-is-needed)).
-- 34 of 37 spoken test sentences are understood correctly
-  ([Automated testing](#automated-testing)).
+- 35 of 37 spoken test sentences are understood correctly on the NPU, 34 on
+  the integrated graphics ([Automated testing](#automated-testing)).
 - In the MuJoCo twin the joint targets jitter inside a chunk of 50
   (`RESEARCH.md`, [Finding 9](RESEARCH.md#r-finding-9)).
 
@@ -276,8 +281,8 @@ worth of work. The column "Dedicated CPUs" is that measured placement.
 </thead>
 <tbody>
 <tr><td rowspan="3" valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Voice command</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Microphone and VAD (voice activity detection): 20 ms frames, Silero's network (convolution layers and an LSTM, on ONNX Runtime) gates each frame; nothing waits for the speaker to stop: whenever Gemma is free it gets the newest 3 s of sound, cut at the speaker's last short pause, with quiet background talk silenced (the demo and the voice notebook)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">hears the room, decides which sound is speech</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Python, the microphone thread of the main process (<code>so101_smolvla_sam3.voice.microphone</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run; a fraction of one processor</td></tr>
-<tr><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Gemma 4 E4B with its audio encoder</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">understands user intent and produces robot commands</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">NPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">FastFlowLM <code>flm serve gemma4e-flash:e4b</code> (Q4_1, XDNA 2 through the <code>amdxdna</code> driver and XRT), a child of the main process, on a port of <code>configs/voice.toml</code> (8082 for the demo and the voice notebook, 8083 for the batch runner and the tests). The answer is read as it is written, and the call (command, object, place) comes first in it: the pick starts when the call is complete, the words Gemma heard follow. Seconds over 37 sentences, median (<a href="TESTING_LEDGER.md#t-2026-11-27-plain-words-and-continuous-listening">the ledger</a>): to the call 0.80 typed, 1.45 spoken; to the end of the answer 1.50 and 2.17. With a speaker who does not stop talking, a command's call came 1.30 to 2.60 s after its last word. The NPU decodes at 13 to 14 tokens per second; the answer is a line of plain words whose call is three to seven tokens</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run; at most two threads busy</td></tr>
-<tr><td style="border: 1px solid rgba(128, 128, 128, 0.4)">espeak-ng (the test's synthetic voice) and the Gemma client</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">speaks a test sentence, sends text or speech to Gemma</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Python, the main process (<code>so101_smolvla_sam3.voice</code>, <code>.venv</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run</td></tr>
+<tr><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Gemma 4 E4B with its audio encoder</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">understands user intent and produces robot commands</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">NPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">FastFlowLM <code>flm serve gemma4e-flash:e4b</code> (Q4_1, XDNA 2 through the <code>amdxdna</code> driver and XRT), a child of the main process, on a port of <code>configs/voice.toml</code> (8082 for the demo and the voice notebook, 8083 for the batch runner and the tests). The answer is read as it is written, and the call (command, object, place) comes first in it: the pick starts when the call is complete, the words Gemma heard follow; "none" has no words after it. Seconds over 37 sentences, median (<a href="TESTING_LEDGER.md#t-2026-12-14-recorded-voice">the ledger</a>): to the call 0.79 typed, 1.38 spoken; to the end of the answer 1.49 and 2.16. Heard through the listening session, on a track of twelve recorded sentences, a command's call came 1.23 to 1.79 s after its last word in a quiet room (median 1.38 s) and 1.49 to 2.94 s beside a second voice that does not stop talking (median 1.85 s); all ten commands arrived and no false one, one run each. A request and its answer share 1,024 tokens: the instructions take 870, 4.5 s of sound 130, and the longest answer of the tests 21. The NPU decodes at 13 to 14 tokens per second; the answer is a line of plain words whose call is three to seven tokens</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run; at most two threads busy</td></tr>
+<tr><td style="border: 1px solid rgba(128, 128, 128, 0.4)">The test's recorded voice (one sound file per sentence, <code>voice_recordings/</code>) and the Gemma client</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">puts a test sentence's recording into a quiet clip, sends text or speech to Gemma</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Python, the main process (<code>so101_smolvla_sam3.voice</code>, <code>.venv</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run</td></tr>
 <tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Choosing the cube</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">a program, <code>cube_commands.py</code></td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">picks the cube the command names; refuses a command that names no single cube</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Python, the main process</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run</td></tr>
 <tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Outlines</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">SAM 3 (<code>sam3-tracker-rocm</code>, 504 px, compiled with MIGraphX; mask decoder and memory encoder in PyTorch)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">finds every cube in both camera pictures</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">iGPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">ONNX Runtime MIGraphX EP and torch (ROCm), the SAM 3 worker (<code>.venv-sam3</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9; a quarter of one processor</td></tr>
 <tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Picture editing</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">a program, <code>picture_editor.py</code></td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">hides the cubes that were not named, in both camera pictures</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">NumPy, the main process</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run</td></tr>
@@ -343,13 +348,15 @@ integrated graphics: set `backend = "igpu"`, then run
 `./scripts/setup_voice.sh` once (it builds `llama-server` and downloads the two
 model files if they are not there). The two sections use the same names for
 the same things (`model`, `context`, `ready_timeout_s`). Measured side by side
-over the same 37 sentences, with the plain-word answer
-([the ledger](TESTING_LEDGER.md#t-2026-11-27-plain-words-and-continuous-listening)):
-the NPU answers a typed sentence in 1.50 s (median) and a spoken one in
-2.17 s, with the command known after 0.80 s and 1.45 s; the integrated
-graphics answers in 0.42 s and 0.56 s, with the command known after 0.21 s
-and 0.35 s. On the integrated graphics Gemma shares the processor with SAM 3
-and SmolVLA. (The first measurement, of 2026-11-23, with a longer answer:
+over the same 37 sentences, the spoken ones in the recorded voice
+([the ledger](TESTING_LEDGER.md#t-2026-12-14-recorded-voice)):
+the NPU answers a typed sentence in 1.49 s (median) and a spoken one in
+2.16 s, with the command known after 0.79 s and 1.38 s; the integrated
+graphics answers in 0.39 s and 0.49 s, with the command known after 0.20 s
+and 0.31 s. Through the listening session, in a quiet room, a command's call
+came 1.38 s after its last word on the NPU and 0.36 s on the integrated
+graphics (median of ten commands). On the integrated graphics Gemma shares
+the processor with SAM 3 and SmolVLA. (The first measurement, of 2026-11-23, with a longer answer:
 3.13 s and 3.76 s on the NPU, 0.93 s and 1.07 s on the integrated graphics,
 [the ledger](TESTING_LEDGER.md#t-2026-11-23-gemma-npu).)
 
@@ -369,7 +376,7 @@ The other settings of the workshop:
 
 | File | What it holds | Read by |
 |---|---|---|
-| `configs/voice.toml` | the voice path around the model: the Gemma server's address and ports (`[server]`), one request's temperature, answer length and time limit (`[request]`), the microphone session (`[listening]`), the test's espeak-ng voice (`[synthetic_voice]`) | `src/so101_smolvla_sam3/voice/settings.py` (`load_settings`) |
+| `configs/voice.toml` | the voice path around the model: the Gemma server's address and ports (`[server]`), one request's temperature, answer length, time limit and the longest sound it carries (`[request]`), the microphone session (`[listening]`), the test's recorded voice (`[synthetic_voice]`) | `src/so101_smolvla_sam3/voice/settings.py` (`load_settings`) |
 | `configs/sim.toml` | the MuJoCo twin: the two cameras, the task sentence, cube places | `vla_test.py`, `record.py`, `export_episodes.py` |
 | `configs/contract.yaml` | a record, not a setting: what `scripts/write_contract.py` measured of the SmolVLA base checkpoint | written by that script |
 | `configs/sapien_stack_recording_rig.json`, `configs/sapien_stack_initial_states.json` | measured data of the stacking scene: the recording rig's cameras and joint zero points, the start states of the recordings. The rig file names the picture of the real table the stacking twin shows behind the arm, `assets/sapien_stack_recording_table.png` | `stack_recording_rig.py`, `stack_initial_states.py` |
@@ -467,10 +474,15 @@ writes it again for your machine and adds the versions of numpy and triton.
 
 What the three-cube use case and the live demo need beside this:
 
-- **espeak-ng**, the speech synthesiser of the test's voice
-  (`libespeak-ng.so.1`): `sudo apt install espeak-ng`. `scripts/setup_voice.sh`
-  does not install or check it; the demo notebook's first cell names it when
-  it is missing.
+- **The test's voice** needs nothing installed: its recordings are in the
+  workshop, `voice_recordings/` (until 2026-12-14 it was the espeak-ng
+  synthesiser, a system package). A sentence that has no recording cannot be
+  spoken: the program stops and names
+  `python -m so101_smolvla_sam3.voice.make_voice`, which makes the recording
+  from a running speech server for LFM2.5-Audio-1.5B (llama.cpp's
+  `llama-liquid-audio-server`; the first lines of
+  `src/so101_smolvla_sam3/voice/make_voice.py` say how). No script here sets
+  that server up.
 - **The SAPIEN twin**: `./scripts/setup_sapien_env.sh` (section
   [SAPIEN policy backend](#sapien-policy-backend)). The simulator's source is
   checked out in the workshop, under `third_party/` (not in git), where a
@@ -494,27 +506,33 @@ What the three-cube use case and the live demo need beside this:
 env DISPLAY=:0 PYTHONPATH=src .venv/bin/python -m pytest tests -v --tb=short -rA -s
 ```
 
-The whole suite takes about 17 minutes on this machine (1,021 s on 2026-12-09)
+The whole suite takes about 16 minutes on this machine (963 s on 2026-12-14)
 and uses the real Gemma 4, SAM 3, SmolVLA and the SAPIEN twin where a test is
 about them; such a test is skipped, with the reason, when its setup is not on
 the machine. It opens the microphone and, for a few of its tests, the small
 utilization window on the screen: leave that window alone while the suite
-runs, a click on its "×" fails the test that opened it. Leave the desktop
-alone as well: one test first checks that the graphics are less than 10 %
-busy and fails when an editor or a browser is drawing. The last full run, on
-2026-12-09, with both Python environments on ROCm 10.1.0
-([the ledger](TESTING_LEDGER.md#t-2026-12-09-rocm-10-1-default)):
-328 passed, 4 failed, 1 expected failure. One failure is that check (the
-graphics 18 % busy before the test).
+runs, a click on its "×" fails the test that opened it. The desktop may be in
+use: the test of the table's graphics row starts a load of its own and asks
+that the graphics are at least 50 % busy inside it, at least 30 points more
+than before it, and draw more power. (Until 2026-12-14 it asked for less than
+10 % before the load and failed whenever an editor or a browser was drawing.)
 
-The other three are known, the same as on 2026-11-27:
+The last full run, on 2026-12-14
+([the ledger](TESTING_LEDGER.md#t-2026-12-14-recorded-voice)): 512 tests,
+511 passed, 1 expected failure, none failed and none skipped. The expected
+failure is a known defect that its test keeps on record: the bin tasks of
+the SAPIEN twin place the cube where the resting hand is on 12 of 200 seeds
+with the 40 mm cube and on 3 of 200 with the 20 mm cube
+(`tests/test_sapien_env_integration.py`).
 
-- the spoken cube test on the NPU: the question "is the red cube in the box"
-  picks the red cube;
-- the same test on the integrated graphics: that question, and two picks
-  answered "blue cube";
-- the voice notebook's typed table: 29 of 30 on the NPU ("pick up the yellow
-  cylinder" comes back without its colour).
+The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
+
+- the spoken cube test, on the NPU and on the integrated graphics: with the
+  recorded voice no spoken sentence moves a cube it does not name (the
+  question "is the red cube in the box" picked the red cube before);
+- the voice notebook's typed table is 30 of 30 on the NPU: "pick up the
+  yellow cylinder" keeps its colour since Gemma's instructions say never to
+  leave out a size or a colour.
 
 A fault of this machine to know about: after the machine was suspended,
 HIP's event timer reports zero until the next restart, on ROCm 10.1.0 as on
@@ -658,15 +676,18 @@ and accumulated videos.
 This workshop's own code and documents are BSD 3-Clause, as the repository's
 `LICENSE` and this folder's `pyproject.toml` say. Everything below is other
 people's material. Each licence was read on 2026-11-29 from the place named
-in its row. This is a record for readers, not legal advice.
+in its row; the licence of the test voice's recordings on 2026-12-14. This is
+a record for readers, not legal advice.
 
 **In this repository**
 
-Four groups of files in this folder are other people's work or are made from
+Five groups of files in this folder are other people's work or are made from
 it, and keep their own licence: the SO-101 robot model (Apache-2.0), the
 printed camera holders (Apache-2.0), two mesh files from the simulator
-`Xbotics-SO101-Sim` (MIT), and three files made from real-robot recordings
-of a ModelScope data set (Apache-2.0). Which files, where each comes from,
+`Xbotics-SO101-Sim` (MIT), three files made from real-robot recordings
+of a ModelScope data set (Apache-2.0), and the test voice's recordings, made
+with Liquid AI's speech model (LFM Open License v1.0, which limits
+commercial use: see the end of this section). Which files, where each comes from,
 what was changed here and the notices their licences ask for are in one
 place: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
@@ -690,7 +711,6 @@ place: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 | llama.cpp, at the commit of `configs/models.toml` | MIT | `third_party/llama.cpp/LICENSE` |
 | Silero VAD 6.2.3, ONNX Runtime, sounddevice | MIT | package metadata |
 | PySide6-Essentials (the utilization table) | LGPL-3.0-only, or GPL-2.0-only, or GPL-3.0-only | package metadata |
-| espeak-ng 1.51, the speech synthesiser of the test voice (the system package `libespeak-ng1`; no script here installs it) | GNU General Public License (GPL), version 3 or later; two of its source files under BSD-style terms. How the workshop uses it: see below the table | `/usr/share/doc/libespeak-ng1/copyright` |
 
 Two things follow for this repository. The files named in
 `THIRD_PARTY_NOTICES.md` stay under their own licences: the BSD 3-Clause of
@@ -701,8 +721,8 @@ reading of the tasks and counts (`DEVELOPMENT_LEDGER.md`, "The ten
 sentences"), and the merged set the checkpoint was trained on,
 `xbotics/so101-sim-real-10task`, is not public.
 
-Two of the rows above restrict use more than the others, and both are in
-use:
+Two things restrict use more than the others, and both are in use: one row
+of the table above and one group of files in this repository.
 
 - **ManiSkill's assets, CC BY-NC 4.0 (no commercial use).** The SAPIEN
   scenes build their table with ManiSkill's `TableSceneBuilder`, which loads
@@ -714,15 +734,23 @@ use:
   recordings of such a scene. The model file carries no licence note of its
   own; whether "the assets" of ManiSkill's statement includes it, and what
   that means for this use, was not settled here.
-- **espeak-ng, GPL version 3 or later.** It is not in this repository. The
-  workshop's code calls it through its C library:
-  `src/so101_smolvla_sam3/voice/espeak_once.py` loads the library and makes one
-  sentence in a process of its own, which `voice/speech.py` starts and reads
-  the samples from; `voice/speech.py` and `voice/settings.py` also load the
-  library in the main process, only to see whether it is installed. It is
-  used by the tests, by the batch runner's `--spoken`, by the voice notebook,
-  and by the readiness check the demo notebook runs before it starts, so the
-  demo does not start without it. No sound made with it is stored in git.
+- **The test voice's recordings, LFM Open License v1.0 (commercial use
+  limited).** The sound files in `voice_recordings/` (88 in the speaker's
+  voice, 6 in a second voice) are in this repository. They were made with
+  LFM2.5-Audio-1.5B, a text-to-speech model of Liquid AI, and are kept under
+  that model's licence, whose text lies beside them, as in the project they
+  were taken over from (`~/GitHub/listening_and_seeing`). The licence grants
+  commercial use only to a legal entity whose annual revenue is below 10
+  million US dollars (its sections 1 and 5). Whether a sound the model made
+  is "the Work or a Derivative Work" in the licence's sense, and what that
+  means for this use, was not settled here. The recordings are used by the
+  tests, by the batch runner's `--spoken`, by the voice notebook and by the
+  listening measurement (`vla_testing/diagnostics/spoken_track_delays.py`).
+  The readiness check that the demo notebook runs before it starts asks for
+  them too, so the demo does not start without them, although it plays none:
+  it listens to the microphone. Until 2026-12-14 the test voice was
+  espeak-ng (GPL version 3 or later), a system package called at every run;
+  nothing of it is used any more.
 
 ## References
 

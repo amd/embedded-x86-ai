@@ -8,7 +8,8 @@ Two runs, both with nbconvert of the workshop's own .venv:
    the file holds them, whether that is empty or a person's own saved run. Every other cell has to run without
    an error, and section 5 has to report every typed sentence right. The count for the synthetic voice is
    printed (pytest -rP shows it) and not required: the user's decision of 2026-11-21, because the synthetic
-   voice gave two different sounds for one sentence. The table of section 5 has to grow while the cell runs:
+   voice of that time gave two different sounds for one sentence (the recorded voice of 2026-12-14 gives
+   one). The table of section 5 has to grow while the cell runs:
    one redraw per sentence, each with one row more than the one before.
 2. A short notebook made of the notebook's own cells, run by `jupyter nbconvert --execute`: setup, start of
    Gemma, a second start of the server (has to be refused), a cell that sets MIC to a microphone that does not
@@ -16,7 +17,8 @@ Two runs, both with nbconvert of the workshop's own .venv:
 
 Needed on the machine: the set-up voice path on the backend of configs/models.toml (scripts/setup_voice.sh: the
 packages in .venv, then llama-server and the Gemma files in the Hugging Face cache, or FastFlowLM and its
-model), espeak-ng, and nothing answering on the Gemma port. A missing piece fails the tests; nothing is
+model), the recordings of the synthetic voice (voice_recordings/, files of this repository), and nothing
+answering on the Gemma port. A missing piece fails the tests; nothing is
 skipped. Jupyter's data and settings go to a temporary directory, as in the launcher's tests, so the user's
 own kernels are not touched. The server's log is notebooks/logs/llama-server.log or flm-server.log.
 """

@@ -572,6 +572,22 @@ Reading these:
   answered "blue cube". Typed, 37 of 37 on the NPU as before. Detail:
   [`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-11-27-plain-words-and-continuous-listening).
 
+  Amendment, 2026-12-14: the spoken counts were taken again on 2026-12-14,
+  in a recorded voice (one sound file per sentence, made with
+  LFM2.5-Audio-1.5B, a text-to-speech model) in place of espeak-ng, and
+  with the changes of that day to Gemma's instructions and answer
+  (`SPEC.md`, section 5.1, departure 7). As they should be: 35 of the 37 on
+  the NPU and 34 on the integrated graphics; typed, 37 of 37 on both. No
+  spoken sentence gave another cube than the one it names: 28 of the 30
+  picks gave their cube on the NPU and 27 on the integrated graphics, the
+  others nothing. The misses are one wording, "next, the … cube goes into
+  the box", answered "none": red and blue on the NPU, all three colours on
+  the integrated graphics. No pick was answered "blue cube". The question
+  and the negation are refused on both backends; the voice's sound is the
+  likely cause and not a measured one, because the recorded voice with the
+  instructions of 2026-11-27 was not run on these two sentences. Detail:
+  [`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-12-14-recorded-voice).
+
 <a id="r-finding-9"></a>
 ## Finding 9: playing all 50 predicted actions before the next look is the shipped default, not the best published method; a prediction at every step is not smoother by itself
 
@@ -672,7 +688,7 @@ writes a typed graph of skills that is checked before it runs.
   generated single-cube pick (simulation, on a Jetson; excerpt), against
   1.43 s until Gemma's pick command is known (measured in
   `~/GitHub/voice_intent`, as cited in
-  `src/so101_smolvla_sam3/voice/intents.py:15-18`). Both packages run a
+  `src/so101_smolvla_sam3/voice/intents.py:16-19`). Both packages run a
   Franka arm in simulation; neither has an SO-101.
 - **Fit.** For three cubes and one bin nothing is gained: there are
   three commands. GaP fits better than CaP-X, because a stored graph

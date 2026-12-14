@@ -13,13 +13,13 @@ looked up in the Hugging Face cache and never downloaded here
 (``scripts/setup_voice.sh`` does that) and ``llama-server`` is the build of that
 script under ``third_party/``. For ``npu`` the model is the one ``flm pull`` put in
 FastFlowLM's own store, found through ``flm list``. The Silero VAD (voice activity
-detection) model is the file its own package ships. A missing piece is a
-:class:`SetupFailure` that names it.
+detection) model is the file its own package ships. The synthetic voice is
+recordings, sound files of this repository (``voice_recordings/``). A missing
+piece is a :class:`SetupFailure` that names it.
 """
 
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import shutil
@@ -72,6 +72,11 @@ class Settings:
     def runner_port(self) -> int:
         """Where the three-cube runner and the tests start their own server."""
         return int(self.server["runner_port"])
+
+    @property
+    def recordings_dir(self) -> Path:
+        """Where the recorded voice's sound files are: one directory per voice."""
+        return ROOT / self.synthetic_voice["directory"]
 
 
 def load_settings(path: Path = SETTINGS_FILE, models_path: Path = MODELS_FILE) -> Settings:
@@ -194,9 +199,8 @@ def check_ready(settings: Settings | None = None, backend: str | None = None) ->
         silero_model()
     except SetupFailure as exc:
         missing.append(str(exc))
-    library = settings.synthetic_voice["library"]
-    try:
-        ctypes.CDLL(library)
-    except OSError:
-        missing.append(f"the synthetic voice's library {library} is not installed (apt install espeak-ng)")
+    if not any(settings.recordings_dir.glob("*/*.wav")):
+        missing.append(
+            f"no recordings of the synthetic voice in {settings.recordings_dir}; they are files of this repository"
+        )
     return missing

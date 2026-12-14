@@ -45,6 +45,7 @@ from so101_smolvla_sam3.sapien_rollout import (
 )
 from so101_smolvla_sam3.track import CHECKPOINT, trajectory_metrics
 from so101_smolvla_sam3.voice.commands import VoiceCommands
+from so101_smolvla_sam3.voice.speech import SyntheticVoice
 
 # Where a layout's commands come from (``order_given_by`` of a result).
 COMMANDS_FROM = {
@@ -416,6 +417,14 @@ def run_three_cube_batch(
         )
     if spoken and sentences is None:
         raise ValueError("spoken commands need sentences")
+    if spoken:
+        # The synthetic voice is recorded. Every sentence is asked of the voice itself before
+        # anything is loaded or written: one of the user's own that has no recording stops the
+        # batch here, with the SetupFailure that names what makes a recording.
+        said = SyntheticVoice()
+        for layout in sentences:
+            for entry in layout:
+                said.clip(entry["say"])
     if destination.exists():
         raise FileExistsError(f"refusing to overwrite batch {destination}")
     destination.mkdir(parents=True)

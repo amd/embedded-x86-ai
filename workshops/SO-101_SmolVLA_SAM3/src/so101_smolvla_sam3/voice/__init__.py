@@ -8,7 +8,9 @@
   on the NPU, started and stopped here.
 - ``client``: one request to that server, typed text or a 16 kHz clip, held to the grammar
   (llama-server) or the schema (FastFlowLM).
-- ``speech``: a sentence in the synthetic voice of espeak-ng, inside a quiet clip.
+- ``speech``: a sentence in the synthetic voice, which is recorded (``voice_recordings/``),
+  inside a quiet clip.
+- ``make_voice``: makes the recording of a sentence from a speech server's answer.
 - ``continuous``: the newest sound and what of it Gemma has not been given, and which of
   Gemma's answers is delivered as a command; no end-of-speech event.
 - ``microphone``: the live session: Silero voice activity detection (VAD), a window on its way

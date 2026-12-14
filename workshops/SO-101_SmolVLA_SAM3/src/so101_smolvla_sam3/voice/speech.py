@@ -1,17 +1,30 @@
-"""A sentence in a synthetic voice (espeak-ng), inside a quiet clip, as the bytes of a WAV file.
+"""A sentence in the workshop's recorded voice, inside a quiet clip, as the bytes of a WAV file.
 
-The voice, speaking rate, loudness, lead-in and the clip's length are the
-``synthetic_voice`` section of ``configs/voice.toml``; the sample rate is the
-live session's.
+The voice is recorded. Every sentence the workshop speaks is a sound file in
+``voice_recordings/<voice>/`` (``directory`` in the ``synthetic_voice`` section
+of ``configs/voice.toml``), named after its words, so nothing needs a speech
+program and Gemma hears the same sound in every run and on both backends. The
+recordings were made with LFM2.5-Audio-1.5B, Liquid AI's speech model (the
+files are under its license, ``voice_recordings/LFM-Open-License-v1.0.txt``):
+the speaker in its "US male" voice, the second voice of the listening
+measurement in its "UK female" voice. A sentence without a recording is a
+:class:`SetupFailure` that names ``make_voice.py``, which makes one.
+
+This is the way of ``~/GitHub/listening_and_seeing`` (``synthetic_voice.py`` at
+its commit ``3853d9d``), taken over on 2026-12-14 on the user's word. Until
+then a rule-based synthesiser made the voice at every run. Why that project
+replaced it, in its own words: Gemma wrote down 33 of 60 of the synthesiser's
+clips as spoken and 53 of 60 of this voice's.
+
+The loudness and the lead-in are the ``synthetic_voice`` section too; the
+clip's length is the longest sound a request carries (``longest_sound_s`` of
+the ``request`` section); the sample rate is the live session's.
 """
 
 from __future__ import annotations
 
-import ctypes
 import io
-import struct
-import subprocess
-import sys
+import re
 import wave
 from pathlib import Path
 
@@ -20,7 +33,11 @@ from scipy.signal import resample_poly
 
 from so101_smolvla_sam3.voice.settings import Settings, SetupFailure, load_settings
 
-ESPEAK_ONCE = Path(__file__).with_name("espeak_once.py")  # one sentence, in a process of its own
+RATE = 16000  # of every recording
+MODEL = "LFM2.5-Audio-1.5B"  # Liquid AI's speech model, which made the recordings
+# The workshop's two voices, and the voice of the model each was recorded in.
+VOICES = {"speaker": "US male", "second": "UK female"}
+MAKE = "python -m so101_smolvla_sam3.voice.make_voice"  # makes the recording of a sentence
 
 
 def wav_bytes(pcm: bytes, sample_rate: int) -> bytes:
@@ -46,56 +63,40 @@ def clip(sound: np.ndarray, sample_rate: int, window_s: float, lead_s: float) ->
     return wav_bytes(samples.tobytes(), sample_rate)
 
 
+def voice_file(text: str, voice: str, directory: Path) -> Path:
+    """Where the recording of ``text`` in ``voice`` is: named after the sentence's words, in lower
+    case and without punctuation, so "Pick up the ball." and "pick up the ball" are one file."""
+    if voice not in VOICES:
+        raise SetupFailure(f"no voice {voice!r}; the workshop's voices are {', '.join(sorted(VOICES))}")
+    words = re.sub(r"[^a-z' ]", " ", text.lower()).split()
+    return directory / voice / ("-".join(words) + ".wav")
+
+
 class SyntheticVoice:
-    """espeak-ng through its C library, set to the voice and rate of the settings; each sentence is
-    made in a process of its own (``espeak_once.py``), so it sounds the same every time."""
+    """The recorded voice, at the loudness, lead-in and clip length of the settings."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or load_settings()
         voice = self.settings.synthetic_voice
-        self.library_name: str = voice["library"]
-        self.voice: str = voice["voice"]
-        self.words_per_minute = int(voice["words_per_minute"])
+        self.directory: Path = self.settings.recordings_dir
         self.peak = float(voice["peak"])
         self.lead_s = float(voice["lead_s"])
-        self.clip_s = float(voice["clip_s"])
-        try:
-            ctypes.CDLL(self.library_name)  # only whether it is installed; no sentence is made in this process
-        except OSError:
-            raise SetupFailure(f"{self.library_name} is not installed (apt install espeak-ng)") from None
-        self._spoken: dict[str, tuple[int, bytes]] = {}  # per sentence: espeak-ng's rate and samples
+        self.clip_s = float(self.settings.request["longest_sound_s"])
 
-    def _espeak(self, text: str) -> tuple[int, bytes]:
-        """espeak-ng's own samples of the sentence, made in a process of their own.
-
-        espeak-ng keeps state between sentences: asked twice in one process, the same sentence
-        comes out differently, and a spoken test's clip then depends on which tests spoke before
-        it (found 2026-11-23: a sentence the NPU heard right in a fresh process and wrong after
-        the 45 sentences of the tests before it). A process per sentence gives the same samples
-        every time; they are kept, so a sentence is made once per voice.
-        """
-        if text not in self._spoken:
-            # One child, awaited to its exit; the bound is for a child that hangs.
-            ran = subprocess.run(
-                [sys.executable, str(ESPEAK_ONCE), self.library_name, self.voice, str(self.words_per_minute), text],
-                capture_output=True, timeout=60,
-            )
-            if ran.returncode != 0 or len(ran.stdout) <= 4:
-                reason = ran.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or ["no sound"]
-                raise SetupFailure(f"espeak-ng could not speak {text!r}: {reason[0]}")
-            self._spoken[text] = (struct.unpack("<I", ran.stdout[:4])[0], ran.stdout[4:])
-        return self._spoken[text]
-
-    def say(self, text: str, out_rate: int) -> np.ndarray:
-        """The sentence as int16 samples at ``out_rate``, without the silence before and after it.
-        The same sentence gives the same samples, whatever was said before it."""
-        rate, samples = self._espeak(text)
-        sound = np.frombuffer(samples, dtype="<i2").astype(np.float64)
-        loud = np.flatnonzero(np.abs(sound) > 0.01 * np.abs(sound).max())
-        sound = sound[loud[0]:loud[-1] + 1]
-        sound = resample_poly(sound, out_rate, rate)
-        sound *= self.peak * 32767 / np.abs(sound).max()
-        return np.round(sound).astype(np.int16)
+    def say(self, text: str, out_rate: int, voice: str = "speaker") -> np.ndarray:
+        """The sentence as int16 samples at ``out_rate``, without silence before and after it, its
+        loudest sample at ``peak`` of full scale. The same sentence gives the same samples every
+        time: they are its recording."""
+        path = voice_file(text, voice, self.directory)
+        if not path.is_file():
+            raise SetupFailure(f"no recording of {text!r} in the {voice!r} voice ({path}); make one with {MAKE}")
+        with wave.open(str(path)) as recording:
+            if (recording.getframerate(), recording.getnchannels(), recording.getsampwidth()) != (RATE, 1, 2):
+                raise SetupFailure(f"{path} is not 16 kHz mono 16-bit")
+            sound = np.frombuffer(recording.readframes(recording.getnframes()), "<i2").astype(np.float64)
+        if out_rate != RATE:
+            sound = resample_poly(sound, out_rate, RATE)
+        return np.round(sound * (self.peak * 32767 / np.abs(sound).max())).astype(np.int16)
 
     def clip(self, text: str) -> tuple[bytes, float]:
         """The sentence inside a quiet clip of ``clip_s`` seconds: (WAV bytes, spoken seconds)."""
@@ -106,9 +107,9 @@ class SyntheticVoice:
     def recorded(self) -> dict:
         """The voice's settings, as a result's provenance records them."""
         return {
-            "library": self.library_name,
-            "voice": self.voice,
-            "words_per_minute": self.words_per_minute,
+            "model": MODEL,
+            "voice": VOICES["speaker"],
+            "directory": self.settings.synthetic_voice["directory"],
             "peak": self.peak,
             "lead_s": self.lead_s,
             "sample_rate": int(self.settings.listening["sample_rate"]),

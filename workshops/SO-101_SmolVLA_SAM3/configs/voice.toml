@@ -15,6 +15,13 @@ runner_port = 8083  # where the three-cube runner and the tests start their own 
 temperature = 0.0
 max_tokens = 48  # the command's words (six tokens at most) plus the short "heard" phrase
 timeout_s = 30
+# The longest sound one request carries, in seconds: the quiet clip a sentence of the synthetic
+# voice is put into, the notebook's one-sentence recording, and a pick command that goes on
+# after a pause, which is asked about with the earlier window in front. It was 6 s. On the NPU
+# a request and its answer share 1,024 tokens, counted by FastFlowLM on 2026-12-14: the
+# instructions 842, a 6 s clip 167, which left the answer 15 and cut two of three answers off
+# at the limit.
+longest_sound_s = 4.5
 
 [listening]
 sample_rate = 16000
@@ -37,23 +44,24 @@ most_gain = 20
 # project's (its README and RESEARCH_LEDGER.md).
 # The newest sound Gemma gets each time it is free. Gemma follows the speech a window begins
 # with, so a shorter window loses fewer commands to other people's talk; a longer one is not
-# slower. A pick command that goes on after a pause is asked about with up to twice this.
+# slower. A pick command that goes on after a pause is asked about with the window before it
+# in front, up to longest_sound_s of the request section.
 window_s = 3
 min_voice_ms = 100   # less new speech than this (a click, a cough) sends nothing
-# When someone begins to speak after a second of silence, the first window is sent at the
-# speaker's next short pause, or when the talk has gone on this long: sent at once it would
-# hold the first syllable only. Longer than a short command; where someone always talks it
-# changes nothing.
-enough_speech_ms = 2500
+# Nothing here waits for a length of talk or of silence: a window that holds no new speech
+# before the speaker's last pause (the silence in front of a sentence that has just begun) is
+# not sent, by the voice detector's word on every frame (listening_and_seeing, 2026-12-13).
 # What is quieter than a window's loud speech by more than this is silenced before the window
 # is sent: talk in the background. 0 turns it off.
 quiet_gate_db = 8
 max_age_s = 10       # an answer for sound older than this is not acted on
 
 [synthetic_voice]
-library = "libespeak-ng.so.1"
-voice = "en-us"
-words_per_minute = 150
+# The voice is recorded: one sound file per sentence, made with LFM2.5-Audio-1.5B (Liquid AI's
+# speech model) by so101_smolvla_sam3.voice.make_voice. The directory is in the workshop.
+directory = "voice_recordings"
 peak = 0.5
+# A sentence begins this long after the start of its quiet clip. The clip's length is
+# longest_sound_s of the request section; every recorded sentence fits it
+# (tests/test_voice_recordings.py).
 lead_s = 0.5
-clip_s = 6  # the quiet clip one test sentence is put into: longer than the longest of them

@@ -1,11 +1,12 @@
 """The commands Gemma can call, the instructions it is given, and what one answer holds.
 
-One answer is a line of plain words, then a colon and the words heard:
+One answer is the word "none", or a line of plain words, then a colon and the words heard:
 
     stop: stop robot                                -> stop
     learn: learn the stack                          -> learn_stack
     pick red cube box: put the red cube in the box  -> pick_place(object: red cube, place: box)
-    none: who built this stack                      -> unknown
+    pick: pick up                                   -> pick_place(), no object named: no command yet
+    none                                            -> unknown
 
 Gemma writes about 15 tokens a second on the NPU, and a command can only be
 acted on when it is written. So the command's part is the fewest tokens that
@@ -49,6 +50,38 @@ this workshop's 37 test sentences (TESTING_LEDGER.md, 2026-11-27):
   ``cube_commands.choose_cube``; with one colour at most it became a pick of
   the first cube.
 - ``cylinder`` among the objects (above).
+
+On 2026-12-14 two things were taken over from the voice of this repository's
+``vvla-pipeline`` workshop (branch ``gemma4-e4b-it_voice_intent``, its commit
+``0b9eda1``: ``config/intent.gbnf`` and ``vla_pipeline/llm/intents.py``), on
+the user's word:
+
+- A pick may be written without an object, and the pick entry tells Gemma to
+  write it so when the user names none ("pick up"). Until then the answer's
+  shape could not hold such a pick, and Gemma named an object nobody had said
+  (a ball, a cube, a pen), typed and spoken, on both backends. Telling it to
+  answer "none" instead, the sentence of ``~/GitHub/listening_and_seeing``
+  (that project's ``commands.py`` at its commit ``3853d9d``), was tried first
+  on that day and changed nothing, here or in that project's own setup
+  (TESTING_LEDGER.md of that date). A pick without an object is no command:
+  the listening session does not deliver it (``continuous.CommandFilter``),
+  and the three-cube test refuses it (``cube_commands.choose_cube``).
+- "none" stands alone, without the words heard. The listener has no use for
+  the words of an answer that is no command and broke such an answer off; on
+  the NPU, FastFlowLM then made the next request wait while it cancelled
+  (measured with the twelve-sentence track beside a second voice: 79 of 90
+  requests broken off, and a command delivered 2.25 s after its last word in
+  the median, against 1.63 s in ``listening_and_seeing``, whose answers hold
+  no words at all). An answer that ends by itself leaves nothing to cancel.
+
+On the same day the pick entry's rule about colours was said for the size too
+and for every object ("Never leave out a size or a colour the user says,
+whatever the object is."), on the user's word. Until then the NPU answered a
+typed "pick up the yellow cylinder" with "cylinder" (known since 2026-11-27).
+Measured on the NPU, typed, with the 21 sentences of ``examples.CASES`` and 15
+more: 20 of 21 and 15 of 15 right before, 21 of 21 and 15 of 15 with the rule.
+One more example instead ("pick red pen", "pick red ball") left the cylinder
+without its colour (TESTING_LEDGER.md of that date).
 """
 
 from __future__ import annotations
@@ -105,12 +138,14 @@ HEARD_CHARACTERS = "a-zA-Z0-9',.?! -"  # the words heard: no colon, no quote
 
 MOST_COLOURS = 2  # an object names one colour; two say that the user named two objects
 
-# The command's words, then a colon and the words heard (empty when they cannot be made out).
-WORDS_PATTERN = "(%s|%s|%s( %s)?%s (%s)( %s)?)" % (
-    "|".join(SIMPLE), NONE, PICK, "| ".join(SIZES), ("( %s)?" % "| ".join(COLOURS)) * MOST_COLOURS,
+# A command's words: one of the simple ones, or "pick" with the object the user named and the
+# place if one was named, or "pick" alone when the user named no object.
+COMMAND_PATTERN = "(%s|%s(( %s)?%s (%s)( %s)?)?)" % (
+    "|".join(SIMPLE), PICK, "| ".join(SIZES), ("( %s)?" % "| ".join(COLOURS)) * MOST_COLOURS,
     "|".join(OBJECTS), "| ".join(PLACES),
 )
-PATTERN = f"^{WORDS_PATTERN}: [{HEARD_CHARACTERS}]*$"
+# "none" alone; or a command's words, then a colon and the words heard (empty when they cannot be made out).
+PATTERN = f"^({NONE}|{COMMAND_PATTERN}: [{HEARD_CHARACTERS}]*)$"
 
 
 def response_format() -> dict:
@@ -129,10 +164,12 @@ def grammar_text() -> str:
     colours = ' (" " colour)?' * MOST_COLOURS
     return "\n".join((
         "# Built by so101_smolvla_sam3.voice.intents.grammar_text from the lists of that module.",
-        'root   ::= "\\"" words ": " said "\\""',
-        f'words  ::= simple | "{NONE}" | pick',
+        'root   ::= "\\"" answer "\\""',
+        f'answer ::= "{NONE}" | words ": " said',
+        "words  ::= simple | pick",
         f"simple ::= {one_of(SIMPLE)}",
-        f'pick   ::= "{PICK}" (" " size)?{colours} " " thing (" " place)?',
+        "# With what the user named, or alone when the user named no object.",
+        f'pick   ::= "{PICK}" ((" " size)?{colours} " " thing (" " place)?)?',
         f"size   ::= {one_of(SIZES)}",
         f"colour ::= {one_of(COLOURS)}",
         f"thing  ::= {one_of(OBJECTS)}",
@@ -167,12 +204,18 @@ class ParsedCommand:
 
 
 def command_from_words(words: str) -> ParsedCommand | None:
-    """The call of a complete answer's command words; None when they are no allowed answer."""
+    """The call of a complete answer's command words; None when they are no allowed answer.
+
+    "pick" alone is a pick command without an object: the user named none. It is for whoever
+    gets the call to refuse it (``continuous.CommandFilter``, ``cube_commands.choose_cube``).
+    """
     parts = words.split()
     if len(parts) == 1 and parts[0] in SIMPLE:
         return ParsedCommand(SIMPLE[parts[0]])
     if parts == [NONE]:
         return ParsedCommand(Intent.UNKNOWN)
+    if parts == [PICK]:
+        return ParsedCommand(Intent.PICK_PLACE)
     if len(parts) < 2 or parts[0] != PICK:
         return None
     place = parts.pop() if parts[-1] in PLACES else ""
@@ -246,7 +289,8 @@ Commands:
   "put the pen in the box"). Answer "pick", then the object as the user
   names it: its size if said (small, large), its colour if said (red, green,
   blue, yellow; both colours when the user names two), and what it is (cube, bottle, pen, ball, cylinder); then the
-  place if the user names one (box, bin). Never leave out a colour the user says.
+  place if the user names one (box, bin). When the user names no object ("pick up"),
+  answer "pick" without an object. Never leave out a size or a colour the user says, whatever the object is.
   Examples: "pick ball", "pick blue cube", "pick green cube box", "pick small yellow
   bottle bin".
 - "dance": the user wants the robot to dance / groove / party / show its
@@ -272,7 +316,7 @@ Commands:
   ("stop talking", "don't stop", "why did it stop") is "none".
 - "none": anything else.
 
-After the command's words write a colon and then the words the person said, as you heard them, for example
+After a command's words write a colon and then the words the person said, as you heard them, for example
 "pick small yellow bottle bin: put the small yellow bottle in the bin", "pick large red ball: grab the large red ball",
-"wave: wave at me", "none: who built this stack".
+"wave: wave at me". After "none" write nothing more.
 """

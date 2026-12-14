@@ -9,10 +9,11 @@ of ``intents.response_format`` and the model's tag, with thinking off through
 its own ``think`` field.
 
 The answer is read as the server writes it (a stream of server-sent events).
-It is the command's plain words, a colon, the words heard, so the call is
-settled before the words heard are written: ``on_call`` receives the call at
-that moment, with the seconds since the request began, while the rest is still
-being written. Nothing waits for the whole answer to act on the call.
+It is the word "none", or the command's plain words, a colon, the words heard,
+so the call is settled before the words heard are written: ``on_call``
+receives the call at that moment, with the seconds since the request began,
+while the rest is still being written. Nothing waits for the whole answer to
+act on the call.
 """
 
 from __future__ import annotations
@@ -107,6 +108,11 @@ class GemmaClient:
         for the next request sooner (measured on FastFlowLM, 2026-11-23: the request ends 1.3 s
         earlier and the next one's call comes 0.4 s later than usual). An answer that ends
         before its call is complete is ``unknown``.
+
+        "none" is never broken off: no words follow it, so the answer ends by itself and the
+        server has nothing to cancel. (Until 2026-12-14 words followed "none" too and the
+        listener broke every such answer off: on the twelve-sentence track beside a second
+        voice FastFlowLM cancelled 79 of 90 requests and made 63 wait for it.)
         """
         request = self.settings.request
         payload = {
@@ -141,7 +147,7 @@ class GemmaClient:
                         self.last_call_s = time.perf_counter() - began
                         # on_call answers False when it has no use for the words (a call it drops).
                         wanted = on_call(call, self.last_call_s) if on_call is not None else None
-                        if not words or wanted is False:
+                        if call.intent is not Intent.UNKNOWN and (not words or wanted is False):
                             break  # leaving the block closes the connection; the rest is not read
         self.last_total_s = time.perf_counter() - began
         if call is None:

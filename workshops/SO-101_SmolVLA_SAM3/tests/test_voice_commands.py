@@ -105,7 +105,10 @@ def test_readiness_names_each_missing_piece_and_the_setup_script():
     ready, reason = voice_ready()
     assert isinstance(ready, bool) and reason
     if not ready:
-        assert "setup_voice.sh" in reason or "espeak" in reason or "FastFlowLM" in reason
+        assert "setup_voice.sh" in reason or "no recordings" in reason or "FastFlowLM" in reason
+    # The synthetic voice's recordings are part of the voice path: without them it is not ready.
+    nowhere = dataclasses.replace(settings, synthetic_voice={**settings.synthetic_voice, "directory": "no-such-directory"})
+    assert any("no recordings of the synthetic voice" in line for line in check_ready(nowhere))
 
 
 def _picks() -> list[str]:
@@ -129,10 +132,18 @@ def test_every_command_has_its_word_and_the_pattern_the_grammar_and_the_instruct
     # Every word an object or a place can be made of is in the pattern, the grammar and the instructions.
     for word in (*intents.SIZES, *intents.COLOURS, *intents.OBJECTS, *intents.PLACES):
         assert f'"{word}"' in text and word in PATTERN and re.search(rf"\b{word}\b", INTENT_SYSTEM_PROMPT), word
-    assert 'root   ::= "\\"" words ": " said "\\""' in text
-    # The instructions say the shape: the command's words, a colon, the words heard.
+    # "none" alone, or a command's words, a colon and the words heard; a pick may stand without an object.
+    assert 'root   ::= "\\"" answer "\\""' in text and 'answer ::= "none" | words ": " said' in text
+    assert "words  ::= simple | pick" in text and 'pick   ::= "pick" ((" " size)?' in text
+    # The instructions say the shape: the command's words, a colon, the words heard; nothing after "none".
     assert "answer ONLY\nwith the command's words in lower case" in INTENT_SYSTEM_PROMPT
-    assert "After the command's words write a colon and then the words the person said" in INTENT_SYSTEM_PROMPT
+    assert "After a command's words write a colon and then the words the person said" in INTENT_SYSTEM_PROMPT
+    assert INTENT_SYSTEM_PROMPT.endswith('After "none" write nothing more.\n')
+    # A pick that names no object is written without one: said in the pick entry, right after the place.
+    assert ('(box, bin). When the user names no object ("pick up"),\n  answer "pick" without an object.'
+            in INTENT_SYSTEM_PROMPT)
+    # The rule about what is never left out holds for the size as for the colour, and for every object.
+    assert "Never leave out a size or a colour the user says, whatever the object is." in INTENT_SYSTEM_PROMPT
     assert response_format() == {
         "type": "json_schema", "json_schema": {"name": "command", "schema": {"type": "string", "pattern": PATTERN}},
     }
@@ -149,16 +160,21 @@ def test_every_allowed_answer_decodes_to_a_call_and_nothing_else_does():
     assert command_from_words("pick red cube box").call == ("pick_place", "red cube", "box")
     assert command_from_words("pick small green bottle bin").call == ("pick_place", "small green bottle", "bin")
     assert command_from_words("pick large cylinder").call == ("pick_place", "large cylinder", "")
+    # "pick" alone: the user named no object. A call of its own, which whoever gets it refuses.
+    assert command_from_words("pick") == ParsedCommand(Intent.PICK_PLACE)
+    assert command_from_words("pick").call == ("pick_place", "", "")
     # The pattern Gemma is held to and the decoder agree, on every combination and on what is not one.
     picks = _picks()
-    for words in [*intents.SIMPLE, intents.NONE, *picks]:
+    for words in [*intents.SIMPLE, intents.PICK, *picks]:
         assert allowed.match(f"{words}: ") and command_from_words(words) is not None, words
     assert len({command_from_words(words).call for words in picks}) == len(picks) == 3 * 5 * 5 * 3
+    # "none" stands alone: no colon and no words after it.
+    assert allowed.match("none") and not allowed.match("none: ") and not allowed.match("none: who built this stack")
     # Two colours can be written, so that an order naming two cubes is not read as a pick of the first.
     for words, call in (("pick red green cube box", ("pick_place", "red green cube", "box")),
                         ("pick small blue red ball", ("pick_place", "small blue red ball", ""))):
         assert allowed.match(f"{words}: ") and command_from_words(words).call == call, words
-    for words in ("", "pick", "pick box", "pick red", "pick red small cube", "pick cube table", "pick two cubes",
+    for words in ("", "pick box", "pick red", "pick red small cube", "pick cube table", "pick two cubes",
                   "stop now", "learn_stack", "pick_place", "Stop", "pick red cube box bin", "pick red green blue cube"):
         assert not allowed.match(f"{words}: ") and command_from_words(words) is None, words
     # The words heard: letters, digits and plain punctuation; no quote, no colon, nothing else.
@@ -170,36 +186,24 @@ def test_every_allowed_answer_decodes_to_a_call_and_nothing_else_does():
 
 
 def test_the_synthetic_voice_gives_a_clip_of_its_own_length_at_the_listening_rate():
+    """The clip's shape. (That every sentence has its recording and fits the clip: test_voice_recordings.py.)"""
     settings = load_settings()
-    try:
-        voice = SyntheticVoice(settings)
-    except SetupFailure as exc:
-        pytest.fail(str(exc))  # espeak-ng is a requirement of this machine, not a reason to skip
-    clip, spoken_s = voice.clip("put the red cube in the bin")
+    longest = settings.request["longest_sound_s"]  # the one figure for the longest sound a request carries
+    voice = SyntheticVoice(settings)
+    clip, spoken_s = voice.clip("put the red cube in the bin")  # a missing recording is a SetupFailure: it fails
     with wave.open(io.BytesIO(clip)) as handle:
         rate, frames = handle.getframerate(), handle.getnframes()
+        samples = np.frombuffer(handle.readframes(frames), "<i2")
     assert rate == int(settings.listening["sample_rate"])
-    assert frames == int(settings.synthetic_voice["clip_s"]) * rate
-    assert 0.5 < spoken_s < settings.synthetic_voice["clip_s"] - voice.lead_s
-    assert voice.recorded()["clip_s"] == settings.synthetic_voice["clip_s"]
+    assert frames == round(longest * rate)
+    assert 0.5 < spoken_s <= longest - voice.lead_s
+    # The sentence begins lead_s into the clip, and quiet is before and after it.
+    lead = round(voice.lead_s * rate)
+    assert not samples[:lead].any() and samples[lead:lead + rate // 10].any()
+    assert not samples[lead + round(spoken_s * rate):].any()
+    assert voice.clip_s == voice.recorded()["clip_s"] == longest
     # The clip holds one sentence whole, so it is longer than a window of the live session.
-    assert settings.synthetic_voice["clip_s"] > settings.listening["window_s"]
-
-
-def test_a_sentence_sounds_the_same_whatever_the_voice_said_before_it():
-    settings = load_settings()
-    sentence = "robot, please place the green cube into the container"
-    voice = SyntheticVoice(settings)
-    first, spoken_s = voice.clip(sentence)
-    # espeak-ng keeps state between sentences in one process; each is made in a process of its own.
-    for other in ("stop robot", "put the red cube in the bin", "grab the blue one and drop it in the box"):
-        voice.clip(other)
-    assert voice.clip(sentence) == (first, spoken_s)
-    assert SyntheticVoice(settings).clip(sentence) == (first, spoken_s)  # another voice object, the same sound
-    assert voice.clip("stop robot")[0] != first
-    nobody = dataclasses.replace(settings, synthetic_voice={**settings.synthetic_voice, "voice": "no-such-voice"})
-    with pytest.raises(SetupFailure, match="espeak-ng could not speak 'stop robot': espeak-ng has no voice 'no-such-voice'"):
-        SyntheticVoice(nobody).clip("stop robot")
+    assert longest > settings.listening["window_s"]
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -298,10 +302,15 @@ def test_the_call_is_read_from_the_text_so_far_once_it_is_settled():
     assert stop.intent is Intent.STOP and stop.params == {} and stop.call == ("stop", "", "")
     assert call_from_partial('"stop: st').intent is Intent.STOP and heard_from_partial('"stop: st') == "st"
     assert call_from_partial('"none').intent is Intent.UNKNOWN
+    assert call_from_partial('"none"').intent is Intent.UNKNOWN and heard_from_partial('"none"') == ""
     assert call_from_partial('"learn').intent is Intent.LEARN_STACK
     # A pick command is not: a place can still follow. Without words heard the closing quote settles it.
     assert call_from_partial('"pick') is None and call_from_partial('"pick red cube box') is None
     assert call_from_partial('"pick red cube"').call == ("pick_place", "red cube", "")
+    # A pick without an object is settled by the colon like every pick: until then an object can follow.
+    bare = call_from_partial('"pick: pick up')
+    assert bare.intent is Intent.PICK_PLACE and bare.params == {} and bare.call == ("pick_place", "", "")
+    assert heard_from_partial('"pick: pick up"') == "pick up"
     # Complete words that are no allowed answer are no command; text without the opening quote is no answer yet.
     assert call_from_partial('"fly: off').intent is Intent.UNKNOWN
     assert call_from_partial('"pick red: the red one').intent is Intent.UNKNOWN
@@ -326,11 +335,15 @@ def test_the_servers_events_give_the_answers_pieces_and_its_usage_up_to_done():
         list(answer_pieces([b'data: {"error": "no model"}']))
 
 
-class StreamingStandIn:
-    """A stand-in for the Gemma server's stream: it writes the call, then waits for ``go`` before it
-    writes the words heard. Plumbing only; the real servers are asked in the Gemma module."""
+USAGE = {"completion_tokens": 12}  # the stand-in's last event before the end: seen only by a client that reads that far
 
-    def __init__(self) -> None:
+
+class StreamingStandIn:
+    """A stand-in for the Gemma server's stream: it writes ``answer`` up to ``call_ends`` (the call),
+    then waits for ``go`` before it writes the rest (the words heard) and a usage event. Plumbing
+    only; the real servers are asked in the Gemma module."""
+
+    def __init__(self, answer: str = ANSWER, call_ends: int = CALL_ENDS) -> None:
         self.go = threading.Event()
         self.released: list[bool] = []
         self.requests: list[dict] = []
@@ -343,10 +356,11 @@ class StreamingStandIn:
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
                 try:
-                    self._send(ANSWER[:CALL_ENDS])
+                    self._send(answer[:call_ends])
                     # Held until the client's on_call says it has the call (or the test's bound).
                     stand_in.released.append(stand_in.go.wait(10))
-                    self._send(ANSWER[CALL_ENDS:])
+                    self._send(answer[call_ends:])
+                    self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": USAGE}).encode() + b"\n\n")
                     self.wfile.write(b"data: [DONE]\n\n")
                     self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
@@ -400,6 +414,42 @@ def test_the_client_hands_over_the_call_while_the_words_are_still_unwritten():
         stand_in.close()
 
 
+def test_a_command_the_caller_drops_is_broken_off_and_none_is_read_to_its_end():
+    """The usage event comes after the whole answer: the client has it only when it read that far."""
+
+    def dropped(stand_in):
+        def on_call(call, seconds):
+            stand_in.go.set()  # the server may write the rest
+            return False  # the caller has no use for it
+
+        return on_call
+
+    # A command the caller drops: the reading ends at the call, the words and what follows are not read.
+    stand_in = StreamingStandIn()
+    client = GemmaClient(stand_in.base, backend="npu")
+    try:
+        answer = client.parse("put the green cube in the bin", on_call=dropped(stand_in))
+        assert answer.intent is Intent.PICK_PLACE and client.last_usage is None
+    finally:
+        client.close()
+        stand_in.close()
+
+    # "none" has no words after it: there is nothing to break off, and the server is left nothing to
+    # cancel. It is read to its end whatever the caller says, and with words=False as well.
+    stand_in = StreamingStandIn('"none"', len('"none'))
+    client = GemmaClient(stand_in.base, backend="npu")
+    try:
+        answer = client.parse("who built this stack", on_call=dropped(stand_in))
+        assert answer.intent is Intent.UNKNOWN and client.last_usage == USAGE
+        assert answer.transcript == "who built this stack"  # typed: the sentence stands in for words heard
+        stand_in.go.set()
+        assert client.parse("who built this stack", words=False).intent is Intent.UNKNOWN
+        assert client.last_usage == USAGE and stand_in.released == [True, True]
+    finally:
+        client.close()
+        stand_in.close()
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_the_warm_up_sends_a_clip_of_silence_to_every_request_slot_and_reads_each_answer_to_its_end(backend):
     """What the warm-up asks of a server; that the real servers are warm after it is the Gemma warm-up module's."""
@@ -444,8 +494,11 @@ class ScriptedGemma:
         self.answers, self.wanted, self.asked = answers, [], threading.Semaphore(0)
         self.go = threading.Semaphore(0)
         self.before_call = lambda: None  # what happens while Gemma works on the request
+        self.sent_s: list[float] = []  # the seconds of sound each request carried
 
     def parse_audio(self, wav, on_call=None):
+        with wave.open(io.BytesIO(wav)) as handle:
+            self.sent_s.append(handle.getnframes() / handle.getframerate())
         whole = self.answers[len(self.wanted)]
         self.before_call()
         self.wanted.append(on_call(ParsedCommand(whole.intent, dict(whole.params)), 1.5))  # False: no use for the words
@@ -504,7 +557,7 @@ GOES_ON = "v" * 100 + "." * 15 + "v" * 15
 def test_the_listener_reports_a_command_once_per_sentence_the_call_first_then_the_whole_answer():
     pick = ParsedCommand(Intent.PICK_PLACE, {"object": "green cube"}, "grab the green cube")
     stop = ParsedCommand(Intent.STOP, {}, "stop robot")
-    fed = FedListener([pick, ParsedCommand(Intent.UNKNOWN, {}, "nice weather"), pick, stop, stop, pick])
+    fed = FedListener([pick, ParsedCommand(Intent.UNKNOWN), pick, stop, stop, pick])
     order = fed.run(SENTENCE, SENTENCE, SENTENCE, SENTENCE, SENTENCE, MUCH_LATER)
     call, whole = ("pick_place", "green cube", ""), ("stop", "", "")
     assert order == [
@@ -529,13 +582,43 @@ def test_a_pick_command_without_a_place_waits_while_the_speaker_goes_on_and_the_
     assert fed.gemma.wanted == [False, True]  # the half is not reported, and its words are not read
 
     # The talk that followed was no pick command: the half is reported after all, without words.
-    fed = FedListener([half, ParsedCommand(Intent.UNKNOWN, {}, "and that is all")])
+    fed = FedListener([half, ParsedCommand(Intent.UNKNOWN)])
     order = fed.run(GOES_ON, SENTENCE)
     assert order == [("call", half.call, "", 1.5)] and fed.gemma.wanted == [False, False]
 
     # Followed by a pause, it is reported at once.
     fed = FedListener([half])
     assert fed.run(SENTENCE) == [("call", half.call, "", 1.5), ("whole", half.call, half.transcript)]
+
+
+def test_a_pick_without_an_object_is_not_reported_and_the_pick_that_names_one_is():
+    # "pick up", and Gemma is asked before the object is said: it answers a pick without an object.
+    # The next window holds "pick up the ball" whole.
+    bare = ParsedCommand(Intent.PICK_PLACE, {}, "pick up")
+    named = ParsedCommand(Intent.PICK_PLACE, {"object": "ball"}, "pick up the ball")
+    fed = FedListener([bare, named])
+    order = fed.run(SENTENCE, SENTENCE)
+    assert order == [("call", named.call, "", 1.5), ("whole", named.call, named.transcript)]
+    assert fed.gemma.wanted == [False, True]  # the pick without an object is dropped, its words not read
+    # Alone, it gives nothing at all.
+    fed = FedListener([bare])
+    assert fed.run(SENTENCE) == [] and fed.gemma.wanted == [False]
+
+
+def test_a_pick_that_goes_on_is_asked_about_with_no_more_sound_than_one_request_carries():
+    longest = float(load_settings().request["longest_sound_s"])
+    half = ParsedCommand(Intent.PICK_PLACE, {"object": "small red cube"}, "pick up the small red cube")
+    whole = ParsedCommand(Intent.PICK_PLACE, {"object": "small red cube", "place": "box"},
+                          "pick up the small red cube and put it in the box")
+    fed = FedListener([half, whole])
+    # 2 s of quiet, "pick up the small red cube" (0.8 s), a pause of 0.3 s, and the speaker goes on for
+    # 2.4 s. The first window is the newest 3 s up to the pause. From its start to the end of the
+    # second window are 5.3 s: more than a request carries, so the oldest of it is left out.
+    order = fed.run("." * 100 + "v" * 40 + "." * 15 + "v" * 15, "v" * 105 + "." * 10)
+    assert order == [("call", whole.call, "", 1.5), ("whole", whole.call, whole.transcript)]
+    first_s, second_s = fed.gemma.sent_s
+    assert first_s == pytest.approx(2.7) and second_s == pytest.approx(longest)
+    assert 5.3 > longest > float(load_settings().listening["window_s"])
 
 
 def test_an_answer_about_sound_from_before_a_break_or_too_old_is_not_acted_on():

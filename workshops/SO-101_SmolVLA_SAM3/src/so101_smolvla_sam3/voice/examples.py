@@ -68,10 +68,15 @@ NOT_STOP_ORDERS = [
     "the bus stop is over there", "I can't stop laughing",
 ]
 # In the synthetic voice. A lone "stop" (0.5 s) and "stop now" are left out: asked only to write
-# down the words, the model writes "Ah." and "Ciao" for those clips on both backends, so they
-# test the voice's sound, not the instructions (TESTING_LEDGER.md, 2026-11-23).
+# down the words, the model wrote "Ah." and "Ciao" for those clips on both backends, so they
+# tested the voice's sound, not the instructions (TESTING_LEDGER.md, 2026-11-23, with the
+# rule-based synthesiser's voice of that time; not tried again with the recorded voice).
 SPOKEN_STOP_ORDERS = ["stop robot", "robot stop", "stop the robot", "robot stop now", "please stop"]
 SPOKEN_NOT_STOP_ORDERS = ["stop talking", "don't stop", "why did the robot stop"]
+# A pick that names no object: Gemma must not make one up. It is told to write the pick without
+# an object then (the pick entry of the instructions, from the vvla-pipeline workshop, 2026-12-14),
+# and that is no command. Typed and in the synthetic voice.
+PICKS_WITHOUT_AN_OBJECT = ["pick up", "pick up the"]
 
 
 def same(a: str, b: str) -> bool:

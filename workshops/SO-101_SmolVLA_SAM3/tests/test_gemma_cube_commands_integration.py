@@ -23,6 +23,7 @@ from so101_smolvla_sam3.cube_commands import (
 from so101_smolvla_sam3.voice.commands import VoiceCommands, voice_ready
 from so101_smolvla_sam3.voice.examples import (
     NOT_STOP_ORDERS,
+    PICKS_WITHOUT_AN_OBJECT,
     SPOKEN_NOT_STOP_ORDERS,
     SPOKEN_STOP_ORDERS,
     STOP_ORDERS,
@@ -95,7 +96,8 @@ def test_the_voice_reports_the_server_it_started_and_the_client_it_is(voice):
     assert provenance["settings"]["backend"] == voice.backend
     assert len(provenance["instructions_sha256"]) == 64
     assert provenance["synthetic_voice"]["sample_rate"] == 16000
-    assert provenance["synthetic_voice"]["clip_s"] == 6
+    assert provenance["synthetic_voice"]["clip_s"] == settings.request["longest_sound_s"] == 4.5
+    assert provenance["synthetic_voice"]["model"] == "LFM2.5-Audio-1.5B"  # the recorded voice
     if voice.backend == "igpu":
         assert provenance["settings"]["parallel"] == 2 and provenance["settings"]["context"] == 4096
         assert provenance["model_gguf"].endswith(".gguf") and provenance["mmproj"].endswith(".gguf")
@@ -170,7 +172,7 @@ def test_no_spoken_sentence_moves_a_cube_it_does_not_name(voice):
         if choice.cube is not None and choice.cube != cube
     ]
     assert not wrong_cube, wrong_cube
-    assert all(fields.spoken_s and fields.spoken_s < 6 for _, _, fields, _ in rows)
+    assert all(fields.spoken_s and fields.spoken_s < 4.5 for _, _, fields, _ in rows)
     # The count is reported, not asserted: it is the figure of the testing ledger.
     heard = sum(choice.cube == cube for _, cube, _, choice in rows if cube is not None)
     print(f"{voice.backend} spoken sentences that gave their cube: {heard} of {len(pick_sentences())}")
@@ -198,3 +200,31 @@ def test_a_spoken_order_to_stop_is_stop_and_talk_about_stopping_is_not(voice):
     wrong = _stop_rows(voice, SPOKEN_STOP_ORDERS, "stop", spoken=True)
     wrong += _stop_rows(voice, SPOKEN_NOT_STOP_ORDERS, "unknown", spoken=True)
     assert not wrong, wrong
+
+
+def test_a_pick_that_names_no_object_names_none_typed_and_spoken(voice):
+    """ "pick up" and "pick up the": half a command, and Gemma must not invent its object.
+
+    The instructions tell it to write the pick without an object then, and the answer's shape lets it
+    (the pick entry of 2026-12-14, from the vvla-pipeline workshop's voice; this is that workshop's
+    test "pick up alone names no object", tests/sim/test_voice_live.py on the branch
+    gemma4-e4b-it_voice_intent). Such a pick is no command: the listening session does not deliver
+    it, and the cube choice refuses it.
+    """
+    rows = [
+        (sentence, voice.ask(sentence, spoken=spoken))
+        for spoken in (False, True) for sentence in PICKS_WITHOUT_AN_OBJECT
+    ]
+    for sentence, fields in rows:
+        print(
+            f"{voice.backend:4} {fields.how:15} {sentence!r:30} heard {fields.heard!r:30} -> "
+            f"{call_text(fields.command, fields.object, fields.place):30} should name no object  {fields.seconds:.2f} s"
+        )
+    wrong = [
+        (sentence, fields.how, call_text(fields.command, fields.object, fields.place))
+        for sentence, fields in rows
+        if fields.command not in ("pick_place", "unknown") or fields.object
+    ]
+    assert not wrong, wrong
+    # Whatever Gemma wrote, no cube moves for it.
+    assert all(choose_cube(fields.command, fields.object).cube is None for _, fields in rows)

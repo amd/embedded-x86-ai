@@ -7,26 +7,30 @@ frame is speech; that only decides whether there is something to send. Gemma
 answers one request at a time, and the moment it has finished one it gets the
 newest ``window_s`` seconds of sound, as long as speech has arrived that no
 earlier window held (``continuous.RollingAudio``). In a quiet room nothing is
-sent; while people talk the requests follow each other without a gap. One
-exception keeps a request from being wasted: when someone begins to speak
-after a second of silence, the first window waits for the speaker's next short
-pause, or for ``enough_speech_ms`` of talk.
+sent; while people talk the requests follow each other without a gap. Nothing
+waits for a length of talk or of silence.
 
 A window is sent only up to the loud speaker's last short pause, so that it
-does not end inside a sentence; from its first pause on when it begins inside
-speech; with everything silenced that is much quieter than its loud speech
-(``quiet_gate_db``: talk in the background); and raised to a fixed level.
+does not end inside a sentence, and only when it holds speech before that
+pause that no earlier window held (the silence in front of a sentence that
+has just begun is not sent: by the voice detector's word on every frame);
+from its first pause on when it begins inside speech; with everything silenced
+that is much quieter than its loud speech (``quiet_gate_db``: talk in the
+background); and raised to a fixed level.
 
 Overlapping windows hold the same sentence several times.
 ``continuous.CommandFilter`` decides what is delivered: a command once per
 spoken sentence, ``stop`` every time. A pick command without a place, from a
 window after which the speaker went on ("pick up the small red cube", pause,
 "and put it in the box"), waits: the next window is asked about with the sound
-from that window's start, and its answer is delivered.
+from that window's start, as far back as the longest sound a request carries
+(``longest_sound_s`` of the ``request`` section), and its answer is delivered.
 
 A delivered command is reported twice: its call the moment Gemma has written
-it, the whole answer with the words heard when that is complete. An answer
-that is not delivered is not read to its end. The parameters are the
+it, the whole answer with the words heard when that is complete. A command
+that is not delivered (the same sentence again, a pick that waits, a pick
+without an object) is not read to its end; "none" has no words after it and
+ends by itself (``client.GemmaClient``). The parameters are the
 ``listening`` section of ``configs/voice.toml``. Nothing here sleeps: the
 microphone read blocks on sound, the request thread blocks on the buffer's
 condition.
@@ -34,7 +38,10 @@ condition.
 This is the listening of ``~/GitHub/voice_intent`` (``gemma_robot_voice.py``
 and ``continuous.py`` at its commit ``4161915``), taken over on 2026-11-27 on
 the user's word. Until then the session sent one utterance per sentence, when
-the speaker had been silent for 0.4 s.
+the speaker had been silent for 0.4 s. That project is now
+``~/GitHub/listening_and_seeing``; its changes up to commit ``3853d9d`` were
+taken over on 2026-12-14 (nothing waits in a quiet room; the tail of a
+sentence that the window before held is not asked about again).
 """
 
 from __future__ import annotations
@@ -57,6 +64,7 @@ from so101_smolvla_sam3.voice.speech import wav_bytes
 
 logger = logging.getLogger(__name__)
 
+LOUD_PERCENTILE = 95  # "the loud speech" of a sound is the level one frame in twenty exceeds
 PAUSE_DB = 16.0  # a pause is this much quieter than the loud speech: an unstressed syllable is not
 PAUSE_MS = 200  # and lasts at least this long
 
@@ -102,11 +110,12 @@ def _loud_frames(pcm: bytes, sample_rate: int, gate_db: float) -> tuple[np.ndarr
     whole = len(samples) // frame
     frames = samples[: whole * frame].astype(np.float64).reshape(whole, frame)
     level = 20 * np.log10(np.maximum(np.sqrt((frames ** 2).mean(axis=1)) / 32768, 1e-6))
-    return frames, level >= np.percentile(level, 95) - gate_db
+    return frames, level >= np.percentile(level, LOUD_PERCENTILE) - gate_db
 
 
 def up_to_last_pause(
-    pcm: bytes, sample_rate: int, gate_db: float = PAUSE_DB, min_pause_ms: int = PAUSE_MS, least_ms: int = 500
+    pcm: bytes, sample_rate: int, gate_db: float = PAUSE_DB, min_pause_ms: int = PAUSE_MS, least_ms: int = 500,
+    speech: list[bool] | None = None,
 ) -> bytes:
     """The window up to the loud speaker's last pause, so that it does not end inside a sentence.
 
@@ -118,11 +127,26 @@ def up_to_last_pause(
     the last one is left for the next window, which holds it whole. This looks back at pauses
     that have happened; it waits for none. A window that ends in a pause, or holds none, or
     would keep less than ``least_ms``, is sent as it is.
+
+    ``speech``: for each 20 ms frame of the window, whether the voice detector took it for
+    speech. The loud speech is the level one frame in twenty exceeds. When less than a
+    twentieth of the window is speech (a sentence that has just begun in a quiet room), that
+    level is the room's, every frame counts as loud and no pause is found: the window went
+    out whole with one syllable at its end (measured in listening_and_seeing, 2026-12-13: 2
+    of 13 requests sent while a sentence was being spoken). There, and only there, the
+    detector's word stands in for the loudness: the pause is the silence in front of the
+    speech. Beside a second voice more than a twentieth is speech, and the loudness decides
+    as without ``speech``.
     """
     frame = sample_rate * FRAME_MS // 1000
     if gate_db <= 0 or len(pcm) < 2 * frame:
         return pcm
     _, loud = _loud_frames(pcm, sample_rate, gate_db)
+    if speech is not None:
+        if len(speech) != len(loud):
+            raise ValueError("speech must say for every 20 ms frame of the window whether it is speech")
+        if sum(speech) * 100 <= len(loud) * (100 - LOUD_PERCENTILE):
+            loud = np.asarray(speech, dtype=bool)
     need, quiet_run = max(1, round(min_pause_ms / FRAME_MS)), 0
     if not loud[-need:].any():
         return pcm  # it ends in a pause
@@ -135,7 +159,8 @@ def up_to_last_pause(
 
 
 def from_first_pause(
-    pcm: bytes, sample_rate: int, gate_db: float = PAUSE_DB, min_pause_ms: int = PAUSE_MS, least_ms: int = 500
+    pcm: bytes, sample_rate: int, gate_db: float = PAUSE_DB, min_pause_ms: int = PAUSE_MS, least_ms: int = 500,
+    held_before_s: float = 0.0,
 ) -> bytes:
     """The window from the loud speaker's first pause on, when it begins inside speech.
 
@@ -145,6 +170,15 @@ def from_first_pause(
     previous word before it and not with 0.16 s). A window that begins inside loud speech is
     sent from the end of the first pause in it; one that begins in a pause, holds none, or
     would keep less than ``least_ms``, is sent as it is.
+
+    Sound with nothing loud behind that first pause is the end of a sentence. It is sent as it
+    is, so a sentence longer than the window is asked about by its end. It is cut all the same
+    when the speech in front of the pause ended within the sound's first ``held_before_s``
+    seconds: the window before this one held that speech to its end
+    (``AudioWindow.held_before_s``). Measured in listening_and_seeing with the real Gemma
+    (2026-12-13): beside a second voice, a window that began inside "hold this pencil for me"
+    two seconds after that sentence had given its command was answered with a pick of the
+    pencil, from the words "pencil for me".
     """
     frame = sample_rate * FRAME_MS // 1000
     if gate_db <= 0 or len(pcm) < 2 * frame:
@@ -159,7 +193,9 @@ def from_first_pause(
             rest = len(loud) - (index + 1)
             # Half of the pause stays in front: a sentence that starts at a clip's first sample is heard badly.
             start = index + 1 - need // 2
-            return pcm[start * frame * 2:] if rest * FRAME_MS >= least_ms and loud[index + 1:].any() else pcm
+            asked_before = (index + 1 - need) * FRAME_MS / 1000 <= held_before_s
+            cut = rest * FRAME_MS >= least_ms and (loud[index + 1:].any() or asked_before)
+            return pcm[start * frame * 2:] if cut else pcm
     return pcm
 
 
@@ -202,9 +238,10 @@ def at_level(pcm: bytes, peak: float, most_gain: float) -> bytes:
 
 def window_wav(window: AudioWindow, quiet_gate_db: float, sent_peak: float, most_gain: float) -> bytes:
     """The window as Gemma gets it, the bytes of a WAV file: from its first pause on when it
-    begins inside speech, background talk silenced, raised to the level Gemma was measured
+    begins inside speech (also when only the tail of a sentence the window before held lies
+    in front of that pause), background talk silenced, raised to the level Gemma was measured
     with. (The cut at the speaker's last pause is made where the window is taken.)"""
-    pcm = from_first_pause(window.pcm, window.sample_rate)
+    pcm = from_first_pause(window.pcm, window.sample_rate, held_before_s=window.held_before_s)
     pcm = at_level(foreground(pcm, window.sample_rate, quiet_gate_db), sent_peak, most_gain)
     return wav_bytes(pcm, window.sample_rate)
 
@@ -275,12 +312,15 @@ class Listener:
         self._stop = threading.Event()
         rate, window_s = int(listening["sample_rate"]), float(listening["window_s"])
         # The newest sound, and what of it no window held yet. It cuts each window at the
-        # speaker's last pause and knows what it held back. Twice the window is kept: a sentence
-        # that goes on after a window's cut is asked about whole.
+        # speaker's last pause, with the voice detector's word on every frame, and knows what it
+        # held back. More than the window is kept: a sentence that goes on after a window's cut
+        # is asked about with the window before it in front, up to the longest sound a request
+        # carries (it was twice the window, 6 s, which left the NPU's answer no room).
         self.audio = RollingAudio(
-            rate, window_s, int(listening["min_voice_ms"]), history_s=2 * window_s,
-            end_at_pause=lambda pcm: up_to_last_pause(pcm, rate),
-            pause_ms=PAUSE_MS, enough_speech_ms=int(listening["enough_speech_ms"]),
+            rate, window_s, int(listening["min_voice_ms"]),
+            history_s=float(self.settings.request["longest_sound_s"]),
+            end_at_pause=lambda pcm, speech: up_to_last_pause(pcm, rate, speech=speech),
+            pause_ms=PAUSE_MS,
         )
         # Used by the request thread only: it judges every answer, in order. A pick command
         # without a place waits when the speaker went on after the window's cut.
@@ -341,7 +381,8 @@ class Listener:
 
             def call_written(call: ParsedCommand, seconds: float, window: AudioWindow = window) -> bool:
                 # Runs inside the request, while Gemma still writes the words it heard. False:
-                # the words are not read, and Gemma is free for the next window sooner.
+                # the words are not read, and Gemma is free for the next window sooner. (After
+                # "none" there are no words, and the client reads that answer to its end.)
                 age = time.monotonic() - window.end
                 if not audio.current(window) or age > max_age:
                     logger.warning("an answer for sound %.1f s old, or from before a break, is not acted on", age)

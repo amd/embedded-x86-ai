@@ -67,18 +67,32 @@ def gemma(request, tmp_path_factory):
         server.close()
 
 
-def test_commands_are_delivered_while_the_speaker_keeps_talking(gemma, monkeypatch, caplog):
+def _listen_to(gemma, monkeypatch, caplog, settings, sound: bytes):
+    """Plays ``sound`` through a stand-in microphone to the real Listener and the real Gemma.
+
+    Returns (calls, wholes, asked, overflows): every delivered call as (seconds since the microphone
+    began, the call, seconds since its request began); every delivered command's whole answer as
+    (seconds, the call, the words heard); every request as (the second it began, the call Gemma
+    answered it with); and how often the microphone's buffer overflowed. Prints all of them.
+    """
     import sounddevice
 
-    settings = load_settings()
     rate = int(settings.listening["sample_rate"])
-    sound, ends = monologue(SyntheticVoice(settings), [sentence for sentence, _ in SPEECH], rate)
     ended = threading.Event()
     Microphone = stand_in_microphone(sound, rate, ended.set)  # the track's last frame ends the run
     monkeypatch.setattr(sounddevice, "RawInputStream", Microphone)
     caplog.set_level(logging.INFO, logger="so101_smolvla_sam3.voice.microphone")
 
-    calls, wholes = [], []
+    calls, wholes, asked = [], [], []
+    ask = gemma.parse_audio
+
+    def watched(wav, on_call=None):  # the client's own request, with when it began and what it answered
+        began = time.monotonic() - Microphone.began
+        answer = ask(wav, on_call=on_call)
+        asked.append((began, answer.call))
+        return answer
+
+    monkeypatch.setattr(gemma, "parse_audio", watched)
     listener = Listener(gemma, settings=settings).start(
         on_call=lambda call, seconds: calls.append((time.monotonic() - Microphone.began, call.call, seconds)),
         on_command=lambda whole: wholes.append((time.monotonic() - Microphone.began, whole.call, whole.transcript)),
@@ -90,14 +104,25 @@ def test_commands_are_delivered_while_the_speaker_keeps_talking(gemma, monkeypat
     finally:
         listener.stop()
 
-    expected = [(end, call) for (_, call), end in zip(SPEECH, ends) if call]
     print()
     for record in caplog.records:
         print("  ", record.getMessage())
+    for began, call in asked:
+        print(f"{gemma.backend} asked at     {began:6.2f} s: answered {call}")
     for at, call, seconds in calls:
         print(f"{gemma.backend} delivered at {at:6.2f} s: {call}  (its request began {seconds:.2f} s before)")
     for at, call, heard in wholes:
         print(f"{gemma.backend} words at     {at:6.2f} s: {call}  heard {heard!r}")
+    return calls, wholes, asked, listener.overflows
+
+
+def test_commands_are_delivered_while_the_speaker_keeps_talking(gemma, monkeypatch, caplog):
+    settings = load_settings()
+    rate = int(settings.listening["sample_rate"])
+    sound, ends = monologue(SyntheticVoice(settings), [sentence for sentence, _ in SPEECH], rate)
+    calls, wholes, _, overflows = _listen_to(gemma, monkeypatch, caplog, settings, sound)
+
+    expected = [(end, call) for (_, call), end in zip(SPEECH, ends) if call]
     for end, call in expected:
         print(f"{gemma.backend} spoken until {end:6.2f} s: {call}")
     delivered = [call for _, call, _ in calls]
@@ -115,4 +140,40 @@ def test_commands_are_delivered_while_the_speaker_keeps_talking(gemma, monkeypat
     latency = sorted(first[call] - end for end, call in expected)
     print(f"{gemma.backend} seconds from a command's last word to its call: " + ", ".join(f"{s:.2f}" for s in latency))
     # Every delivered command's whole answer followed its call, and no microphone frame was lost.
-    assert [call for _, call, _ in wholes] == delivered and listener.overflows == 0
+    assert [call for _, call, _ in wholes] == delivered and overflows == 0
+
+
+# Half a command, a gap, its other half; then a sentence that says not to do something. From the
+# vvla-pipeline workshop's voice (tests/sim/test_voice_live.py on the branch gemma4-e4b-it_voice_intent).
+UNFINISHED = [
+    ("pick up", None),
+    ("the ball", ("pick_place", "ball", "")),
+    ("do not go home", None),
+]
+UNFINISHED_GAP_S = 0.8
+
+
+def test_half_a_command_gives_nothing_until_it_is_finished_and_a_negation_gives_nothing(gemma, monkeypatch, caplog):
+    """ "pick up" alone is asked about before "the ball" is said.
+
+    Gemma is told to write a pick without an object when no object is named, and the listener does
+    not deliver such a pick. The command comes from the window that holds the object too.
+    """
+    settings = load_settings()
+    rate = int(settings.listening["sample_rate"])
+    voice = SyntheticVoice(settings)
+    sentences = [sentence for sentence, _ in UNFINISHED]
+    sound, ends = monologue(voice, sentences, rate, gap_s=UNFINISHED_GAP_S)
+    begins = [end - len(voice.say(sentence, rate)) / rate for sentence, end in zip(sentences, ends)]
+    calls, wholes, asked, overflows = _listen_to(gemma, monkeypatch, caplog, settings, sound)
+    for sentence, begin, end in zip(sentences, begins, ends):
+        print(f"{gemma.backend} spoken from  {begin:6.2f} s to {end:.2f} s: {sentence!r}")
+
+    # Gemma was asked about "pick up" alone: a request began before "the ball" did.
+    assert any(began < begins[1] for began, _ in asked), [round(began, 2) for began, _ in asked]
+    # One command, the pick of the ball, after "the ball" began; nothing for the half and the negation.
+    assert [call for _, call, _ in calls] == [UNFINISHED[1][1]], calls
+    # Not later than the bound of the test above after its last word.
+    assert begins[1] < calls[0][0] < ends[1] + 8.0, (calls[0][0], begins[1], ends[1])
+    print(f"{gemma.backend} seconds from the last word of 'the ball' to the call: {calls[0][0] - ends[1]:.2f}")
+    assert [call for _, call, _ in wholes] == [UNFINISHED[1][1]] and overflows == 0

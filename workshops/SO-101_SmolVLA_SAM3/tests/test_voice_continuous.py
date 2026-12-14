@@ -1,12 +1,15 @@
 """Listening without an end-of-speech event: RollingAudio, CommandFilter and a window's way to Gemma.
 
 No server and no microphone. The tests are those of ~/GitHub/voice_intent (tests/test_continuous.py and
-tests/test_units.py at its commit 4161915), for the code taken over from there on 2026-11-27.
+tests/test_units.py at its commit 4161915), for the code taken over from there on 2026-11-27, and those
+of the same project under its new name, ~/GitHub/listening_and_seeing, at its commit 3853d9d, taken over
+on 2026-12-14: nothing waits in a quiet room, and a window says what the window before it held.
 """
 
 from __future__ import annotations
 
 import io
+import queue
 import threading
 import wave
 
@@ -15,6 +18,7 @@ import pytest
 
 from so101_smolvla_sam3.voice.continuous import AudioWindow, CommandFilter, RollingAudio
 from so101_smolvla_sam3.voice.microphone import foreground, from_first_pause, up_to_last_pause, window_wav
+from so101_smolvla_sam3.voice.settings import load_settings
 
 RATE = 16000
 FRAME = b"\x01\x00" * (RATE * 20 // 1000)
@@ -49,6 +53,20 @@ class Speaker:
         for _ in range(frames):
             self.audio.feed(pcm, is_speech, self.frames * 0.02)
             self.frames += 1
+
+
+def cut_buffer():
+    """A buffer of 3 s with the listener's real cut. Returns (the buffer, a Speaker that feeds it
+    frame after frame, a queue that gets an item each time the buffer judges a window: how many
+    of the window's frames are speech)."""
+    judged = queue.Queue()
+
+    def cut(pcm, speech):
+        judged.put(sum(speech))
+        return up_to_last_pause(pcm, RATE, speech=speech)
+
+    audio = RollingAudio(RATE, window_s=3.0, min_voice_ms=100, end_at_pause=cut)
+    return audio, Speaker(audio), judged
 
 
 # ---- RollingAudio: the newest sound, and what of it no window held --------------------------------
@@ -93,7 +111,10 @@ def test_close_ends_the_wait_and_a_break_forgets_the_sound_and_what_was_handed_o
 
 
 def test_a_sentence_held_back_by_the_cut_is_handed_out_whole_after_its_pause_without_more_speech():
-    audio = RollingAudio(RATE, window_s=3.0, min_voice_ms=40, end_at_pause=lambda pcm: up_to_last_pause(pcm, RATE))
+    audio = RollingAudio(
+        RATE, window_s=3.0, min_voice_ms=40,
+        end_at_pause=lambda pcm, speech: up_to_last_pause(pcm, RATE, speech=speech),
+    )
     speaker = Speaker(audio)
     # A sentence (0.6 s), a pause (0.3 s), a second sentence (0.6 s), and 0.1 s after its last word
     # Gemma is free: the window is cut at the pause, the second sentence is not in it.
@@ -117,7 +138,10 @@ def test_a_sentence_held_back_by_the_cut_is_handed_out_whole_after_its_pause_wit
 
 
 def test_a_window_that_holds_nothing_new_before_its_cut_is_not_handed_out_again():
-    audio = RollingAudio(RATE, window_s=3.0, min_voice_ms=40, end_at_pause=lambda pcm: up_to_last_pause(pcm, RATE))
+    audio = RollingAudio(
+        RATE, window_s=3.0, min_voice_ms=40,
+        end_at_pause=lambda pcm, speech: up_to_last_pause(pcm, RATE, speech=speech),
+    )
     speaker = Speaker(audio)
     speaker.say(LOUD, 30, True), speaker.say(QUIET, 15, False), speaker.say(LOUD, 10, True)  # a sentence, a pause, the next one begins
     first = audio.next_window()
@@ -131,60 +155,103 @@ def test_a_window_that_holds_nothing_new_before_its_cut_is_not_handed_out_again(
     audio.close()
 
 
-def test_the_first_syllable_of_a_sentence_wakes_nothing_its_pause_or_enough_speech_does():
-    audio = RollingAudio(RATE, window_s=3.0, min_voice_ms=100, pause_ms=200, enough_speech_ms=1000)
-    asking = Asking(audio)
-    fed(audio, [False] * 20 + [True] * 30)  # 0.6 s of a sentence: Gemma is idle, and still nothing is sent
-    assert not asking.done.is_set()
-    fed(audio, [False] * 9, start=50 * 0.02)  # 0.18 s after its last word: not yet a pause
-    assert not asking.done.is_set()
-    fed(audio, [False], start=59 * 0.02)  # 0.2 s: the sentence and its pause are handed out
-    assert asking.done.wait(5) and abs(asking.got[0].end - 59 * 0.02) < 1e-9
-    assert len(asking.got[0].pcm) == 60 * len(FRAME)  # everything so far, the whole sentence in it
-
-    # After a silence, someone who talks on without a pause: enough talk ends the wait too.
-    asking = Asking(audio)
-    fed(audio, [False] * 50 + [True] * 49, start=2.0)  # a second of silence, then 0.98 s of speech
-    assert not asking.done.is_set()
-    fed(audio, [True], start=2.0 + 99 * 0.02)  # 1 s of talk
-    assert asking.done.wait(5) and abs(asking.got[0].end - (2.0 + 99 * 0.02)) < 1e-9
-    audio.close()
-
-
-def test_a_sentence_soon_after_another_is_not_held_back():
-    audio = RollingAudio(RATE, window_s=3.0, min_voice_ms=100, pause_ms=200, enough_speech_ms=1000)
-    fed(audio, [True] * 30 + [False] * 10)  # a sentence and its pause, in a quiet room
-    assert audio.next_window() is not None
-    asking = Asking(audio)
-    fed(audio, [False] * 20 + [True] * 4, start=40 * 0.02)  # 0.6 s later the next one begins: no silence between
-    assert not asking.done.is_set()
-    fed(audio, [True], start=64 * 0.02)  # 100 ms of it: sent at once, as without the setting
+def test_the_silence_in_front_of_a_sentence_that_has_just_begun_is_not_handed_out_and_the_sentence_is_whole():
+    audio, speaker, judged = cut_buffer()
+    asking = Asking(audio)  # Gemma is idle and waits for a window
+    speaker.say(QUIET, 150, False)  # a quiet room for three seconds
+    speaker.say(LOUD, 5, True)  # the first 0.1 s of a sentence
+    # The buffer judged that window: 5 of its 150 frames are speech. The cut falls in front of the
+    # sentence (by the voice detector: so little speech does not show its level), and before it
+    # is silence alone. Handed out, it would be the only window this thread gets.
+    assert judged.get(timeout=5) == 5
+    speaker.say(LOUD, 25, True)  # the sentence goes on: 0.6 s in all
+    speaker.say(QUIET, 10, False)  # and its pause, 0.2 s
     assert asking.done.wait(5)
+    got = asking.got[0]
+    assert len(got.pcm) == 150 * len(LOUD) and not got.cut
+    assert got.pcm[110 * len(LOUD):140 * len(LOUD)] == LOUD * 30  # the sentence, whole
+    assert got.pcm[140 * len(LOUD):] == QUIET * 10  # and the pause after it
     audio.close()
 
 
-def test_where_the_talk_never_stops_every_bit_of_new_speech_ends_the_wait_as_without_the_setting():
-    audio = RollingAudio(RATE, window_s=3.0, min_voice_ms=100, pause_ms=200, enough_speech_ms=1000)
-    # Talk that the detector takes for speech only now and then (a quiet second voice): three
-    # frames of speech, five without, on and on. No gap is a pause, so the talk goes on.
-    talk = ([True] * 3 + [False] * 5) * 10  # 1.6 s, of which 0.6 s count as speech
-    fed(audio, talk)
-    assert audio.next_window() is not None  # at once: the talk has gone on for more than a second
+def test_a_sentence_begun_right_after_the_microphone_opened_is_not_handed_out_in_halves():
+    audio, speaker, judged = cut_buffer()
     asking = Asking(audio)
-    fed(audio, [True] * 3 + [False] * 5 + [True], start=1.6)  # 80 ms of new speech: not yet
-    assert not asking.done.is_set()
-    fed(audio, [True], start=1.6 + 9 * 0.02)  # 100 ms: sent, though far less than a second is new
+    speaker.say(QUIET, 10, False)  # the microphone has run for 0.2 s
+    speaker.say(LOUD, 5, True)  # and someone begins a sentence
+    # The cut leaves a sound of 0.3 s as it is (less than half a second would be kept). Made as if
+    # quiet had come before the first frame, it falls in front of the sentence.
+    assert judged.get(timeout=5) == 5
+    speaker.say(LOUD, 25, True)
+    speaker.say(QUIET, 10, False)
     assert asking.done.wait(5)
+    got = asking.got[0]
+    assert len(got.pcm) == 50 * len(LOUD)  # everything so far
+    assert got.pcm[10 * len(LOUD):40 * len(LOUD)] == LOUD * 30  # with the sentence whole
     audio.close()
 
 
-def test_a_click_followed_by_silence_still_wakes_nothing_with_enough_speech_set():
-    audio = RollingAudio(RATE, window_s=3.0, min_voice_ms=100, pause_ms=200, enough_speech_ms=1000)
+def test_a_sentence_begun_right_after_a_break_in_the_sound_is_not_handed_out_in_halves():
+    """This workshop's ``reset(at)``: after a break the buffer is as short as after the start."""
+    audio, speaker, judged = cut_buffer()
+    speaker.say(LOUD, 30, True), speaker.say(QUIET, 10, False)  # a sentence and its pause
+    assert len(audio.next_window().pcm) == 40 * len(LOUD)
+    while not judged.empty():  # the first window's own judgements
+        judged.get_nowait()
+    audio.reset(speaker.frames * 0.02)  # the microphone's buffer overflowed at this read
+    speaker.frames += 2  # the sound of that read is lost; the next frame is captured after it
     asking = Asking(audio)
-    fed(audio, [True] * 4 + [False] * 50)  # 80 ms of sound, then a second of silence
-    assert not asking.done.is_set()
+    speaker.say(QUIET, 10, False)
+    speaker.say(LOUD, 5, True)  # 0.2 s after the break someone begins a sentence
+    assert judged.get(timeout=5) == 5  # judged, and not handed out: before the cut is silence alone
+    speaker.say(LOUD, 25, True)
+    speaker.say(QUIET, 10, False)
+    assert asking.done.wait(5)
+    got = asking.got[0]
+    assert len(got.pcm) == 50 * len(LOUD) and audio.current(got)  # nothing from before the break
+    assert got.pcm[10 * len(LOUD):40 * len(LOUD)] == LOUD * 30  # and the sentence whole
     audio.close()
-    assert asking.done.wait(5) and asking.got == [None]
+
+
+def test_silence_after_a_sentence_that_was_asked_about_is_nothing_new():
+    audio, speaker, judged = cut_buffer()
+    asking = Asking(audio)
+    speaker.say(LOUD, 30, True)
+    speaker.say(QUIET, 10, False)  # a sentence and its pause
+    assert asking.done.wait(5) and len(asking.got[0].pcm) == 40 * len(LOUD)
+    while not judged.empty():  # the first window's own judgements
+        judged.get_nowait()
+    asking = Asking(audio)
+    speaker.say(QUIET, 50, False)  # a second of silence
+    speaker.say(LOUD, 5, True)  # the next sentence begins
+    # Before the cut lie the first sentence, which Gemma was asked about, and silence: later in
+    # time than the first window, but no speech that it did not hold.
+    assert judged.get(timeout=5) == 35
+    speaker.say(LOUD, 25, True)
+    speaker.say(QUIET, 10, False)
+    assert asking.done.wait(5)
+    got = asking.got[0]
+    assert abs(got.end - 129 * 0.02) < 1e-9 and len(got.pcm) == 130 * len(LOUD)
+    assert got.pcm[90 * len(LOUD):120 * len(LOUD)] == LOUD * 30  # the second sentence, whole
+    assert abs(got.held_before_s - 0.8) < 1e-9  # the first window held its first 0.8 s
+    audio.close()
+
+
+def test_where_the_talk_never_stops_every_window_goes_out_at_once():
+    audio, speaker, _ = cut_buffer()
+    speaker.say(LOUD, 150, True)  # three seconds of talk without a pause
+    first = audio.next_window()  # returns at once: nothing waits for the speaker to stop
+    assert len(first.pcm) == 150 * len(LOUD) and not first.cut and first.held_before_s == 0
+    speaker.say(LOUD, 5, True)  # 0.1 s more of it
+    second = audio.next_window()  # at once again
+    assert abs(second.end - 154 * 0.02) < 1e-9 and abs(second.held_before_s - 2.9) < 1e-9
+    audio.close()
+
+
+def test_no_setting_waits_for_a_length_of_talk_or_of_silence():
+    assert "enough_speech_ms" not in load_settings().listening
+    with pytest.raises(TypeError):
+        RollingAudio(RATE, window_s=3.0, enough_speech_ms=1000)
 
 
 def test_the_sound_from_an_earlier_start_is_put_in_front_of_a_window_without_changing_what_comes_next():
@@ -198,6 +265,8 @@ def test_the_sound_from_an_earlier_start_is_put_in_front_of_a_window_without_cha
     assert abs(whole.start - first.start) < 1e-9 and whole.end == second.end and whole.id == second.id
     assert audio.from_start(second.start, second) is second  # nothing earlier asked for: the window itself
     assert len(audio.from_start(-1.0, second).pcm) == 30 * len(FRAME)  # no more than the history holds
+    # What is put in front was held by an earlier window: the whole window says so.
+    assert abs(second.held_before_s) < 1e-9 and abs(whole.held_before_s - 0.2) < 1e-9
 
 
 # ---- CommandFilter: which answer is delivered ---------------------------------------------------------
@@ -253,6 +322,23 @@ def test_a_pick_command_without_a_place_followed_by_a_pause_is_delivered_at_once
     assert calls.judge(half, window(5.0, 8.0, cut=True)) == "command"  # the second answer is delivered, cut or not
 
 
+def test_a_pick_command_without_an_object_is_no_command_and_the_one_that_names_it_is_delivered():
+    """ "pick up" asked about before its object is said: Gemma answers the pick without an object
+    (listening_and_seeing's line in ``judge``; the answer's shape that lets Gemma write it is the
+    vvla-pipeline workshop's)."""
+    calls = CommandFilter(extend=("pick_place",))
+    bare, named = ("pick_place", "", ""), ("pick_place", "ball", "")
+    assert calls.judge(bare, window(0.0, 1.0)) == "none"
+    assert calls.judge(bare, window(0.0, 1.0, cut=True)) == "none" and calls.waiting_since() is None  # it does not wait either
+    # Nothing was delivered, so the window that holds the object too is no repeat.
+    assert calls.judge(named, window(0.2, 2.0)) == "command"
+    assert calls.judge(bare, window(1.0, 3.0)) == "none"  # and a pick without an object stays none after it
+    # With a place and no object it is none as well.
+    assert calls.judge(("pick_place", "", "box"), window(5.0, 8.0)) == "none"
+    # A filter that was not told which commands carry an object leaves the call alone.
+    assert CommandFilter().judge(bare, window(0.0, 1.0)) == "command"
+
+
 # ---- a window on its way to Gemma ---------------------------------------------------------------------
 
 TONE = np.sin(2 * np.pi * 300 * np.arange(2 * RATE) / RATE)
@@ -303,10 +389,36 @@ def test_a_window_is_sent_up_to_the_loud_speakers_last_pause():
     assert up_to_last_pause(sound, RATE, 0) == sound and up_to_last_pause(b"", RATE) == b""
 
 
+def test_where_too_little_of_a_window_is_speech_to_show_its_level_the_voice_detector_says_where_the_pause_is():
+    room = np.round(30 * np.sin(2 * np.pi * 300 * np.arange(RATE * 20 // 1000) / RATE)).astype("<i2").tobytes()
+
+    def kept(frames_of_speech, detector=True) -> int:  # a 3 s window that ends with so much speech -> frames sent
+        sound = room * (150 - frames_of_speech) + LOUD * frames_of_speech  # the room, 40 dB under the speech
+        flags = [False] * (150 - frames_of_speech) + [True] * frames_of_speech
+        sent = up_to_last_pause(sound, RATE, speech=flags if detector else None)
+        assert sound.startswith(sent)
+        return len(sent) // len(LOUD)
+
+    # 2.9 s of a quiet room and the first 0.1 s of a sentence. One frame in thirty is speech, so the
+    # level one frame in twenty exceeds is the room's: by the loudness alone there is no pause.
+    assert kept(5, detector=False) == 150 and kept(7, detector=False) == 150
+    # The voice detector knows where the speech began: the window is cut in front of it.
+    assert kept(5) == 145 and kept(7) == 143
+    # More than a twentieth is speech: the loudness decides, with the detector's word or without.
+    assert kept(8) == 142 == kept(8, detector=False)
+    assert kept(40) == 110 == kept(40, detector=False)
+    # And there the detector's word is not used, also where it would say otherwise: talk without
+    # a pause in its loudness is sent whole.
+    talk = LOUD * 150
+    assert up_to_last_pause(talk, RATE, speech=[False] * 100 + [True] * 50) == talk
+    with pytest.raises(ValueError):
+        up_to_last_pause(talk, RATE, speech=[True] * 10)  # not one word for each frame
+
+
 def test_a_window_that_begins_inside_speech_is_sent_from_its_first_pause():
-    def sent_from(*parts) -> float:  # the second from which the window is sent
+    def sent_from(*parts, held_before_s=0.0) -> float:  # the second from which the window is sent
         sound = _joined(*parts)
-        sent = from_first_pause(sound, RATE)
+        sent = from_first_pause(sound, RATE, held_before_s=held_before_s)
         assert sound.endswith(sent)
         return (len(sound) - len(sent)) / 2 / RATE
 
@@ -319,6 +431,23 @@ def test_a_window_that_begins_inside_speech_is_sent_from_its_first_pause():
     assert sent_from((SPEECH, 1.5), (TALK, 0.6)) == 0
     assert sent_from((SPEECH, 1.0), (TALK, 0.24), (SPEECH, 0.3)) == 0
     assert from_first_pause(b"", RATE) == b""
+    # The speech in front of the pause was in the previous window, and nothing loud follows:
+    # that tail is not asked about again. The same shape with nothing already asked is sent whole.
+    assert sent_from((SPEECH, 0.5), (TALK, 0.24), (TALK, 0.8), held_before_s=0.5) == pytest.approx(0.5 + 0.1)
+    assert sent_from((SPEECH, 0.5), (TALK, 0.24), (TALK, 0.8)) == 0
+
+
+def test_the_tail_of_a_sentence_that_the_window_before_held_does_not_reach_gemma_again():
+    """The window's own ``held_before_s`` reaches the cut: the listener asks through ``window_wav``."""
+    sound = _joined((SPEECH, 0.5), (TALK, 0.24), (TALK, 0.8))
+
+    def seconds_sent(held_before_s) -> float:
+        heard = AudioWindow("w", sound, RATE, 0.0, 1.54, held_before_s=held_before_s)
+        with wave.open(io.BytesIO(window_wav(heard, quiet_gate_db=8, sent_peak=0.5, most_gain=20))) as handle:
+            return handle.getnframes() / RATE
+
+    assert seconds_sent(0.0) == pytest.approx(1.54)  # nothing asked before: as it is
+    assert seconds_sent(0.5) == pytest.approx(1.54 - 0.6)  # the window before held the tail: from the pause on
 
 
 def test_a_window_reaches_gemma_from_its_first_pause_without_the_background_and_at_the_measured_level():

@@ -506,6 +506,11 @@ full suite's run of that day; the one wrong is "grab the bottle and hand it
 to me", heard word for word and answered `grip`. A sentence that is no
 command has no words heard in the spoken columns: Gemma writes "none" alone.
 The notebook's section 6, one sentence from the microphone, records 4.5 s.
+Since that day the notebook stores the outputs of that run for its sections
+1 and 3 to 5, where it stored those of an earlier run with espeak-ng (26 of
+30 spoken). Seconds per request in the stored run, least, middle, most: 0.65,
+1.04, 1.97 typed and 1.26, 1.60, 2.58 spoken; the first request after the
+server's start, the typed sentence of section 3, took 4.99 s.
 Detail: [`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-12-14-recorded-voice).
 
 <a id="s-4-7-sentences-through-gemma-to-the-three-cube-test"></a>

@@ -226,18 +226,21 @@ def test_cpu_power_with_every_processor_busy_is_above_the_full_load_threshold():
 def test_graphics_utilization_and_power_rise_inside_a_rocm_load():
     sampler = Sampler()
     time.sleep(0.5)
-    idle = sampler.sample()
-    assert idle.gpu_percent is not None and idle.gpu_percent < 10.0, (
-        f"the graphics are busy ({idle.gpu_percent} %) before the test's own load; another job holds them"
-    )
+    before = sampler.sample()  # not idle when a desktop draws: an editor on the screen reads 12 to 20 %
+    assert before.gpu_percent is not None, before.reasons
     load = LoadProcess([str(WORKSHOP / ".venv" / "bin" / "python"), str(Path(__file__).with_name("gpu_load.py"))])
     try:
         _, inside = _two_readings(sampler)
     finally:
         out = load.stop()
-    print(f"idle: {idle.gpu_percent} %, {idle.gpu_power_w} W; inside the load: {inside.gpu_percent} %, {inside.gpu_power_w} W; {out.strip()}")
+    print(f"before: {before.gpu_percent} %, {before.gpu_power_w} W; inside the load: {inside.gpu_percent} %, {inside.gpu_power_w} W; {out.strip()}")
     assert inside.gpu_percent >= MACHINE["gpu_busy_full_load_percent"]
-    assert inside.gpu_power_w > idle.gpu_power_w
+    # The rise is the test's own load: a job that already fills the graphics leaves none.
+    assert inside.gpu_percent - before.gpu_percent >= MACHINE["gpu_busy_rise_points"], (
+        f"the graphics were {before.gpu_percent} % busy before the test's own load and {inside.gpu_percent} % "
+        "inside it; another job holds them"
+    )
+    assert inside.gpu_power_w > before.gpu_power_w
     _no_power_sums_above_the_chip(inside)
 
 

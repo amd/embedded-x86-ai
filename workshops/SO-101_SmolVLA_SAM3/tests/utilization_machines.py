@@ -26,6 +26,13 @@ MACHINES = {
         # gpu_busy_percent follows radeontop within 5 points at 30 and 70 % duty (step 0, item 2); a
         # matrix-multiplication loop without pause must read at least this.
         "gpu_busy_full_load_percent": 50.0,
+        # ... and at least this many points above the reading before the load. On 2026-11-22 the
+        # reading went from 2 to 91 % (TESTING_LEDGER.md of that day). The desktop alone, with an
+        # editor drawing on the screen, reads 12 to 20 % (2026-12-14: the window manager, the
+        # editor's drawing process and the X server, by the driver's per-process counters), so the
+        # test asks for the rise and no longer for a reading under 10 % before its load (the user's
+        # choice, 2026-12-14). A compute job that already fills the graphics leaves no such rise.
+        "gpu_busy_rise_points": 30.0,
         # YOLO26s on the NPU: columns 32, 58, 77 to 78 % while the load ran, power 1.24 W mean
         # (step 0, item 1). Measured once by hand. The automated NPU load test was removed on
         # 2026-11-22 with the NPU runtime it borrowed from outside this workshop; no test reads

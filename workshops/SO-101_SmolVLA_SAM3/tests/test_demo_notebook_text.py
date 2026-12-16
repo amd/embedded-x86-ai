@@ -9,6 +9,10 @@
   notebook repeated both.
 - The stages of that table are the README's, by number and name, and the README's flow diagram numbers one box
   for each. The README's table is where a stage is named; the notebook and the diagram follow it.
+- Every number of seconds in its section "## Timing" is a figure of TESTING_LEDGER.md, rounded to a tenth, or
+  follows from such figures and the code's step counts.
+- Three words stay apart through the whole notebook: a command is what the user says or types, the robot
+  command is what Gemma generates from it, and a pick is the arm's run.
 """
 from __future__ import annotations
 
@@ -16,10 +20,26 @@ import json
 import re
 from pathlib import Path
 
+from so101_smolvla_sam3.demo import GIVE_UP_AFTER
+from so101_smolvla_sam3.pick_place import DEFAULT_STEPS_PER_PICK
+
 WORKSHOP = Path(__file__).resolve().parents[1]
 NOTEBOOK = WORKSHOP / "notebooks" / "pick_place_demo.ipynb"
 README = WORKSHOP / "README.md"
+LEDGER = WORKSHOP / "TESTING_LEDGER.md"
 DIAGRAM_SECTION = "### Flow diagram"  # GitHub names its link target flow-diagram
+# Per figure of the section "## Timing": the words of the ledger it is taken from, the figure as the ledger
+# has it, and the figure as the section states it (the ledger's, rounded to the section's decimals).
+LIVE_PICKS = "**11.3 / 11.6 / 11.7 s**"  # job live-picks-232349, 2026-12-15
+SAM3_LIVE = "48 outlines in 5.75 s, a mean of 0.12 s per camera"  # the same job
+NPU_QUIET = "**1.23 / 1.38 / 1.79**"  # track-3.sh, 2026-12-14
+NPU_SECOND_VOICE = "**1.49 / 1.85 / 2.94**"  # the same run
+FROM_THE_LEDGER = (
+    (LIVE_PICKS, "11.3", "11.3"), (LIVE_PICKS, "11.7", "11.7"),
+    (NPU_QUIET, "1.23", "1.2"), (NPU_QUIET, "1.79", "1.8"),
+    (NPU_SECOND_VOICE, "1.49", "1.5"), (NPU_SECOND_VOICE, "2.94", "2.9"),
+    (SAM3_LIVE, "0.12", "0.12"),
+)
 
 
 def _markdown() -> list[str]:
@@ -90,3 +110,57 @@ def test_the_notebooks_stages_are_the_readmes_and_the_flow_diagram_has_a_box_for
     assert listen.endswith("| CPU (ONNX Runtime) |") and "VAD (voice activity detection)" in listen, listen
     diagram = readme.split("```mermaid", 1)[1].split("```", 1)[0]
     assert re.findall(r"<b>(\d+)\. ", diagram) == [str(number) for number in range(1, len(stages) + 1)], diagram
+
+
+def _timing_section() -> str:
+    text = "\n".join(_markdown())
+    assert text.count("## Timing") == 1
+    return text[text.index("## Timing"):].split("\n## ")[0]
+
+
+def _bullets(section: str) -> list[str]:
+    return [line for line in section.splitlines() if line.startswith("- ")]
+
+
+def test_every_number_of_seconds_in_the_timing_section_is_a_figure_of_the_ledger_or_follows_from_them():
+    section = _timing_section()
+    assert "`../TESTING_LEDGER.md`" in section
+    ledger = LEDGER.read_text(encoding="utf-8")
+    sourced = set()
+    for words, in_the_ledger, in_the_section in FROM_THE_LEDGER:
+        assert words in ledger and in_the_ledger in words, f"the ledger no longer says: {words}"
+        decimals = len(in_the_section.partition(".")[2])
+        assert f"{float(in_the_ledger):.{decimals}f}" == in_the_section, (in_the_ledger, in_the_section)
+        sourced.add(in_the_section)
+
+    pick = next(line for line in _bullets(section) if "simulation steps" in line)
+    assert "11.3 to 11.7 s of wall-clock time" in pick
+    assert f"its {DEFAULT_STEPS_PER_PICK} simulation steps" in pick
+    assert f"after {DEFAULT_STEPS_PER_PICK} steps" in pick and f"to {GIVE_UP_AFTER} steps at most" in pick
+
+    stated = set(re.findall(r"(\d+(?:\.\d+)?) s\b", section))
+    stated |= {low for low, _ in re.findall(r"(\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) s\b", section)}
+    assert stated == sourced
+
+
+def test_the_timing_section_calls_the_arms_run_a_pick_and_what_gemma_generates_the_robot_command():
+    section = _timing_section()
+    bullets = _bullets(section)
+    pick = next(line for line in bullets if "simulation steps" in line)
+    assert pick.startswith("- One pick takes the arm")
+    gemma = next(line for line in bullets if "Gemma" in line)
+    assert "Gemma generates the robot command" in gemma
+    # "command" stands for nothing else in the section.
+    assert "command" not in section.replace("robot command", "")
+
+
+def test_the_whole_notebook_keeps_the_three_words_apart():
+    """No sentence of the notebook gives the arm's run or Gemma's answer the bare word "command"."""
+    text = "\n".join(_markdown())
+    assert (f"**How a pick ends.** A pick runs for {DEFAULT_STEPS_PER_PICK} simulation steps." in text
+            and f"because {GIVE_UP_AFTER} steps are reached, the pick is abandoned" in text)
+    assert text.count("the robot command it generated") == 2  # the status panel and the transcript
+    bare = text.replace("robot command", "")
+    for arms_run in (r"commands? (runs?|takes?|continues?|ends?|is abandoned)", r"current command",
+                     r"command it (derived|generated|returned)", r"returns the command"):
+        assert not re.search(arms_run, bare), arms_run

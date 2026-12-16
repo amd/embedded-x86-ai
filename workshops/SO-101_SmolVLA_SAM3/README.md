@@ -542,7 +542,8 @@ JupyterLab's port only. Without a model,
 `tests/test_meters_without_display.py` runs the start cell's own lines without
 a display, and `tests/test_demo_page_relay.py` asks the real JupyterLab for a
 page's picture and actions the way a browser on another computer does. With
-either error put back, these two files fail. No test has a browser in it:
+either error put back, these two files fail, and so does the second run of
+the notebook. No test has a browser in it:
 that the output's script chooses the right address was run once in Chromium
 and is held to its text since.
 

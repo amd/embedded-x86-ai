@@ -4650,7 +4650,24 @@ ran. The copy unchanged, both files: 13 scenarios ran, 13 passed, 0 failed.
 The logs are `/tmp/so101-mutants/<what>.log`; the copy was put back after the
 last one.
 
-Not measured: the second test of `tests/test_demo_notebook.py`, which runs the
-whole notebook with the real models, on a copy with an error put back. On
-error 1 its assertion that the start cell ends without an error has to fail,
-on error 2 its search for the relay's address in the live cell's output.
+**The whole notebook with the real models, with an error put back.** The
+second test of `tests/test_demo_notebook.py`
+(`test_from_another_computer_...`) was then run in the same copy, once per
+error, with the user's permission for each run, by
+`/tmp/so101-mutants/run_nb_mutant.sh <what>` in a tmux session of its own
+(Gemma on the NPU, SAM 3, SmolVLA and SAPIEN on the integrated graphics; port
+8082 free and the graphics idle before each start). 2 scenarios ran, 0 passed,
+2 failed, as they have to:
+
+| What was put back | Wall-clock time | Where the test fails |
+|---|---|---|
+| Error 1: the start cell calls `open_meters()` unguarded | 11:08:57 to 11:10:19, 80.2 s in pytest | `tests/test_demo_notebook.py:249`, the start cell ended with an error: `RuntimeError: the window program ended with status 1 before it was shown: no DISPLAY: ...`, the traceback of the manual run |
+| Error 2: the output names the kernel's page on 127.0.0.1 only | 11:10:36 to 11:11:55, 75.8 s in pytest | `tests/test_demo_notebook.py:259`, the live cell's output has no address of the relay: its picture is `http://127.0.0.1:33413/<token>/picture` |
+
+The logs are `/tmp/so101-mutants/nb-<what>.log`, each with exit status 1 in
+the `.exit` file beside it. After each run no process of the demo was left,
+ports 8082 and 8888 were free, and the copy was put back.
+
+Not measured: the other three ways of error 2 (no relay in the server, the
+kernels not told, the extension not enabled) under the whole-notebook test;
+the first test of the file, on a display, with an error put back.

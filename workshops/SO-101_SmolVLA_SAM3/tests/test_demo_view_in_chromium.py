@@ -1,5 +1,5 @@
-"""The live view in Chromium: the picture on the page is the frame the demo showed last, and the button
-sends the browser's microphone.
+"""The live view in Chromium: the picture on the page is the frame the demo showed last, and the
+browser's microphone is sent with nothing pressed.
 
 Chromium is the engine of Chrome, of Edge and of the notebook page of VS Code and Cursor.
 ``test_demo_view_in_firefox`` draws the live view in Firefox and waits for the picture's ``load``. That
@@ -12,7 +12,8 @@ frame the demo showed.
 As in the Firefox file: the output's HTML is put into the page of a JupyterLab started as
 ``notebooks/run_notebooks.sh`` starts it, the session is the stand-in of ``test_demo``, no model runs,
 and the microphone is the browser's stand-in (Chromium's is a row of beeps) with the permission question
-answered by the browser itself.
+answered by the browser itself. The browser keeps its own autoplay policy (``chromium``), and no test
+presses a key or clicks before the microphone sends.
 
 Skipped where no Chromium is found (``chromium.available``).
 """
@@ -25,12 +26,14 @@ import pytest
 
 import chromium
 from so101_smolvla_sam3.demo_console import FRAME_SHAPE, jpeg
-from so101_smolvla_sam3.demo_view import MICROPHONE_BUSY, MICROPHONE_IDLE
+from so101_smolvla_sam3.demo_view import MICROPHONE_ON
 from so101_smolvla_sam3.notebook_server import NO_LONGER_READ
 from limits import EVENT_S
 from test_browser_sound import RATE, SAMPLES
 from test_demo_page_relay import Sounds, _read
-from test_demo_view_in_firefox import DRAW, MICROPHONE, SAID, ENDED_WHOLE, PRESSED_AGAIN_DURING, SAYS_AT_THE_END, SOCKETS, STEPS, STOP, server, view  # noqa: F401 (fixtures)
+from test_demo_view_in_firefox import (  # noqa: F401 (fixtures)
+    A_LATER_OUTPUT_DURING, DRAW, DRAW_LATER, ENDED_WHOLE, HAD_A_KEY_OR_CLICK, LATER, MICROPHONE, SOCKETS, STATE, STEPS, STOP, server, view,
+)
 
 pytestmark = pytest.mark.skipif(chromium.available() is not None, reason=str(chromium.available()))
 
@@ -63,8 +66,6 @@ const look = () => {
 look();
 """
 CLICK = "const [css, done] = arguments; document.querySelector(css).click(); done(true);"
-TEXT = "const [css, done] = arguments; done(document.querySelector(css).textContent);"
-SHOWN = "const [css, done] = arguments; done(getComputedStyle(document.querySelector(css).parentElement).display !== 'none');"
 
 
 @pytest.fixture(scope="module")
@@ -119,14 +120,12 @@ def test_the_picture_on_the_page_is_the_frame_shown_last_also_the_one_that_says_
     assert _from_the_page(browser, stopped) < SAME
 
 
-def test_the_button_sends_this_browsers_microphone_until_it_is_pressed_again_or_the_demo_stops_reading(server, browser, view):  # noqa: F811
+def test_drawn_in_jupyterlabs_page_the_view_sends_this_browsers_microphone_with_no_press_until_the_demo_stops_reading(server, browser, view):  # noqa: F811
     heard = Sounds()
     view.session.hear_browser = heard.take  # where ``DemoStack.listen`` puts its listener
     browser.open(f"{server.base}/lab?token={server.token}")
-    browser.run(DRAW, view.html(), FRAME_SHAPE[1])
-    assert browser.run(SHOWN, MICROPHONE) and browser.run(TEXT, MICROPHONE) == MICROPHONE_IDLE
+    browser.run(DRAW, view.html(), FRAME_SHAPE[1])  # nothing of the output is pressed from here on
 
-    browser.run(CLICK, MICROPHONE)
     sound = heard.next()  # the page was asked for a sound in the listener's frames: 320 samples at 16 kHz
     assert (sound.rate, sound.samples) == (RATE, SAMPLES)
     frames = [_read(sound) for _ in range(50)]  # one second
@@ -137,32 +136,36 @@ def test_the_button_sends_this_browsers_microphone_until_it_is_pressed_again_or_
     # whole and at the listener's rate is measured on Firefox's stand-in, a steady tone.)
     samples = np.frombuffer(b"".join(frame.pcm for frame in frames), "<i2") / 32768.0
     assert np.abs(samples).max() > 0.02
-    assert browser.run(TEXT, MICROPHONE) == MICROPHONE_BUSY and browser.run(TEXT, SAID) == ""
+    assert browser.run(STATE, MICROPHONE, "on") == MICROPHONE_ON
+    assert browser.run(HAD_A_KEY_OR_CLICK) is False  # the sound came with no key and no click on the page
 
-    browser.run(CLICK, MICROPHONE)  # pressed again: the browser stops sending
-    assert sound.ends(), "the browser still sends"  # one wait for the sender's own end
-    assert _read(sound) is None and sound.ended and browser.run(TEXT, MICROPHONE) == MICROPHONE_IDLE and browser.run(TEXT, SAID) == ""
-
-    browser.run(CLICK, MICROPHONE)
-    second = heard.next()
-    assert _read(second) is not None
     view.close()  # the demo no longer reads it: the browser is told, and stops capturing
-    assert browser.run(SAYS_AT_THE_END) == NO_LONGER_READ
-    assert second.ended and browser.run(TEXT, MICROPHONE) == MICROPHONE_IDLE
+    assert browser.run(STATE, MICROPHONE, "off") == NO_LONGER_READ
+    assert sound.ended and len(heard) == 1  # and nothing has started again by itself
 
 
 @pytest.mark.parametrize("step", STEPS)
-def test_a_second_press_while_the_microphone_still_starts_ends_it_and_the_next_press_starts_it_whole(server, browser, view, step):  # noqa: F811
-    """As in Firefox: the button is never disabled, and a press during the start is the user's "off"."""
+def test_an_output_drawn_while_an_earlier_one_still_starts_the_microphone_ends_that_start_and_sends_alone(server, browser, view, step):  # noqa: F811
+    """As in Firefox: one output holds the microphone of a window, the one drawn last."""
+    heard = Sounds()
+    view.session.hear_browser = heard.take
+    browser.open(f"{server.base}/lab?token={server.token}")
+    assert browser.run(A_LATER_OUTPUT_DURING, step, view.html(), FRAME_SHAPE[1]) == ENDED_WHOLE
+    sound = heard.next()
+    assert _read(sound) is not None and browser.run(STATE, LATER, "on") == MICROPHONE_ON
+    assert browser.run(SOCKETS) == 1 and len(heard) == 1  # the page opened one connection, the later output's
+
+
+def test_an_output_drawn_while_an_earlier_one_sends_takes_the_microphone_over(server, browser, view):  # noqa: F811
     heard = Sounds()
     view.session.hear_browser = heard.take
     browser.open(f"{server.base}/lab?token={server.token}")
     browser.run(DRAW, view.html(), FRAME_SHAPE[1])
-    assert browser.run(PRESSED_AGAIN_DURING, step) == ENDED_WHOLE
-    browser.run(CLICK, MICROPHONE)  # a third press: the microphone is turned on, once
-    sound = heard.next()
-    assert _read(sound) is not None and browser.run(TEXT, MICROPHONE) == MICROPHONE_BUSY
-    browser.run(CLICK, MICROPHONE)
-    assert sound.ends(), "the browser still sends"  # one wait for the sender's own end
-    assert _read(sound) is None and sound.ended and browser.run(TEXT, MICROPHONE) == MICROPHONE_IDLE
-    assert browser.run(SOCKETS) == 1 and len(heard) == 1  # the page opened one connection, the third press's
+    first = heard.next()
+    assert _read(first) is not None and browser.run(STATE, MICROPHONE, "on") == MICROPHONE_ON
+    browser.run(DRAW_LATER, view.html(), FRAME_SHAPE[1])
+    assert browser.run(STATE, MICROPHONE, "off") == ""  # ended on the page by the later one: no reason given
+    second = heard.next()
+    assert first.ends(), "the earlier output still sends"  # one wait for the sender's own end
+    assert _read(second) is not None and browser.run(STATE, LATER, "on") == MICROPHONE_ON
+    assert len(heard) == 2

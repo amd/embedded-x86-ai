@@ -2,14 +2,18 @@
 
 The whole way of the browser's microphone as the live cell sets it up, with nothing of it replaced
 but Gemma and the scene: a microphone of this machine's sound server at 48 kHz (``sound_device``), a
-browser that captures it with its echo cancellation, noise suppression and gain control, the button of
-the live view in JupyterLab's page, the relay of the notebooks' server, the demo's page, and the
+browser that captures it with its echo cancellation, noise suppression and gain control, the live view
+drawn in JupyterLab's page with nothing pressed, the relay of the notebooks' server, the demo's page, and the
 listener that ``DemoStack.listen`` starts in a kernel of that server: its voice detector, its windows
 and its request to Gemma's client.
 
 The browsers' stand-in microphones (``test_demo_view_in_firefox``, ``..._in_chromium``) deliver samples
-the browser makes itself at the rate the page asks for; a person's browser resamples a device. On
-2026-12-16 the button was reported as not working and no test had pressed it in such a browser.
+the browser makes itself at the rate the page asks for; a person's browser resamples a device. And a
+device is what each browser's own rule for sound without a key or click is about: a page that captures
+a microphone may start an audio context (Chrome's "Web Audio, Autoplay Policy and Games"; Firefox's
+dom/media/autoplay/AutoplayPolicy.cpp), and Firefox counts its stand-in as a capture only by a
+preference (``firefox``). Here both browsers keep every such setting as a person's browser has it, and
+the page has had no key and no click when the sentence is heard.
 
 Gemma's client is the stand-in ``HeardGemma`` (whatever it is asked about is the command for the green
 cube): that the real Gemma understands a sentence sent as a browser sends it is the second test of
@@ -38,15 +42,14 @@ from limits import EVENT_S, SPOKEN_S, end
 from so101_smolvla_sam3.demo import LISTENING, SPOKEN, DemoStack
 from so101_smolvla_sam3.demo_console import FRAME_SHAPE
 from so101_smolvla_sam3.demo_page import RELAY_ENV, RELAY_ROUTE
-from so101_smolvla_sam3.demo_view import MICROPHONE_BUSY, DemoView
+from so101_smolvla_sam3.demo_view import MICROPHONE_ON, DemoView
 from so101_smolvla_sam3.voice.microphone import BrowserMicrophone
 from so101_smolvla_sam3.voice.speech import SyntheticVoice
 from spoken_track import monologue
 from test_browser_sound import RATE, HeardGemma
 from test_demo import _kinds, _session
 from test_demo_page_relay import jupyterlab
-from test_demo_view_in_chromium import CLICK, TEXT
-from test_demo_view_in_firefox import DRAW, MICROPHONE, SAID
+from test_demo_view_in_firefox import DRAW, HAD_A_KEY_OR_CLICK, MICROPHONE, STATE
 
 pytestmark = pytest.mark.skipif(sound_device.available() is not None, reason=str(sound_device.available()))
 
@@ -108,8 +111,7 @@ def test_a_sentence_spoken_into_a_sound_device_that_a_browser_captures_is_acted_
         with sound_device.microphone() as device:
             browser = start(device)
             browser.open(f"{server.base}/lab?token={server.token}")
-            browser.run(DRAW, view.html(), FRAME_SHAPE[1])
-            browser.run(CLICK, MICROPHONE)
+            browser.run(DRAW, view.html(), FRAME_SHAPE[1])  # nothing is pressed, here or later
             sender = taken.get(timeout=EVENT_S)  # one bounded wait: the browser's microphone stands and sends
             assert sender is not None
             pcm, _ = monologue(SyntheticVoice(), [SENTENCE], sound_device.RATE, lead_s=1.0, tail_s=4.0)
@@ -126,8 +128,9 @@ def test_a_sentence_spoken_into_a_sound_device_that_a_browser_captures_is_acted_
             assert session.voice.source == "browser" and stack.listener.error is None
             assert stack.listener.overflows == 0 and sender.breaks == 0
             assert LISTENING["browser"] in _kinds(session, "note") and not _kinds(session, "error")
-            # The browser still sends, and has nothing to say beside the button.
-            assert browser.run(TEXT, MICROPHONE) == MICROPHONE_BUSY and browser.run(TEXT, SAID) == ""
+            # The browser still sends, and the page has had no key and no click.
+            assert browser.run(STATE, MICROPHONE, "on") == MICROPHONE_ON
+            assert browser.run(HAD_A_KEY_OR_CLICK) is False
     finally:
         if player is not None:
             end(player)

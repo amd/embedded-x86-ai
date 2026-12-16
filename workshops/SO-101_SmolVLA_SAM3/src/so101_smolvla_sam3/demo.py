@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Callable
 
 from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
-from so101_smolvla_sam3.demo_console import MICROPHONE_IDLE, Snapshot, VoiceLevel, cubes_in_bin
+from so101_smolvla_sam3.demo_console import Snapshot, VoiceLevel, cubes_in_bin
 from so101_smolvla_sam3.pick_place import (
     DEFAULT_STEPS_PER_PICK,
     PickCommand,
@@ -47,13 +47,13 @@ TRANSCRIPT_LINES = 40
 # prints under the picture.
 LISTENING = {
     "": "listening to this machine's microphone; say a command",
-    "browser": f'press "{MICROPHONE_IDLE}" under the picture, then say a command',
+    "browser": "listening to the microphone of the browser that shows this view; say a command",
 }
 HOW_TO_SPEAK = {
     "": "Listening to the microphone of the machine this kernel runs on: say a command there, or type one into the box.",
     "browser": (
-        f'To speak a command, press "{MICROPHONE_IDLE}" under the picture and allow the microphone when your '
-        "browser asks. Or type a command into the box."
+        "Listening to the microphone of the browser that shows this view: allow it when your browser asks, "
+        "then say a command. Or type one into the box."
     ),
 }
 # A command whose steps end with the cube in the gripper goes on until the cube is placed; at
@@ -171,7 +171,7 @@ class DemoSession:
     def microphone_opened(self, sound) -> None:
         """The listener reads ``sound`` from now on, to its stop: this machine's microphone
         (``MachineMicrophone``) or the browser's (``BrowserMicrophone``), which is silent until
-        the browser's user has pressed the live view's button."""
+        a browser that shows the live view sends its microphone."""
         self._voice(available=True, error=None, source=sound.label)
         self.say(LISTENING[sound.label], "note")
 

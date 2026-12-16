@@ -7,8 +7,14 @@ the standard library only: no package is added for it.
 
 The browser gets a stand-in microphone (Firefox's own, a tone, by ``media.navigator.streams.fake``) and
 answers the permission question itself (``media.navigator.permission.disabled``): a test cannot press the
-browser's own dialog. Sound that a page plays is allowed without a click (``media.autoplay.*``), as it is
-for a page whose button was pressed. A test changes these with ``preferences``: ``SOUND_DEVICE`` for the
+browser's own dialog. The stand-in counts as a capture, as a person's microphone does
+(``media.navigator.permission.fake``): Firefox lets a page that captures a microphone start an audio
+context, and leaves its stand-in out of that unless this is set (``DeviceListener::CapturingSource`` in
+its dom/media/MediaManager.cpp). Everything else is the browser's own: its autoplay policy, which holds
+sound back on a page that has had no key or click, is not switched off (until 2026-12-16 it was, and no
+test could show whether the live view's microphone starts without a press), and a script a test runs is
+no such key or click; ``click`` and ``type`` are. A test changes the preferences with ``preferences``:
+``HELD_BACK`` for a browser that holds the audio context back, ``SOUND_DEVICE`` for the
 browser's own capture of the machine's sound device, ``NO_MICROPHONE`` for a browser whose user has
 answered the permission question with "no".
 
@@ -27,8 +33,11 @@ import urllib.request
 
 from limits import BROWSER_S, EVENT_S, end, ended_after
 
+# The stand-in microphone is no capture to the browser's autoplay policy: on a page that has had no key
+# and no click, the browser holds an audio context back.
+HELD_BACK = {"media.navigator.permission.fake": False}
 # The browser captures the machine's sound device (the default source of its sound server).
-SOUND_DEVICE = {"media.navigator.streams.fake": False}
+SOUND_DEVICE = {"media.navigator.streams.fake": False, "media.navigator.permission.fake": False}
 # The page may not use the microphone: the permission question is asked, and answered "no" for every page.
 NO_MICROPHONE = {"media.navigator.permission.disabled": False, "permissions.default.microphone": 2}
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"  # the key WebDriver gives an element's handle under
@@ -71,8 +80,7 @@ class Firefox:
                 "prefs": {
                     "media.navigator.streams.fake": True,
                     "media.navigator.permission.disabled": True,
-                    "media.autoplay.default": 0,
-                    "media.autoplay.blocking_policy": 0,
+                    "media.navigator.permission.fake": True,
                     **(preferences or {}),
                 },
             }}}})

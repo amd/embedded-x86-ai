@@ -250,45 +250,84 @@ machine the kernel runs on (`MachineMicrophone`); without one, commands are
 typed. The listener reads the one microphone from its start to its stop and
 never changes over to the other.
 
-For the browser's microphone the live view has, in a JupyterLab page, the
-button "use this browser's microphone". Until it is pressed, the voice
-meter's line reads "microphone off: press the button below". Pressed, it
-asks the browser for its microphone, with the browser's echo cancellation,
-noise suppression and gain control on; the browser resamples the sound to
-the 16 kHz the demo listens at; and the page sends it, in the listener's
-frames of 20 ms, on a WebSocket to JupyterLab's own server, which passes it
-on to the kernel (`DemoSoundRelay` in
-`src/so101_smolvla_sam3/notebook_server.py`, for a signed-in user and a page
-of that server only). The voice meter's line then ends in "(browser)". The
-button is never disabled: a second press ends the sending, also while the
-start is still under way, and an ended start leaves nothing behind that
-would send. One browser sends at a time: when a second one begins (another
-tab, the page loaded again), the first is ended, so that no sentence reaches
-Gemma twice. A failure in the browser (the user answered the browser's
-question with "no", or the browser has no microphone) stands beside the
-button and in the picture's transcript, and the relay writes each
-connection's start, end and refusal into JupyterLab's terminal. A browser
-gives a page its microphone in a secure context only: `http://localhost`,
-the address of a forwarded port, is one; the machine's name or address with
-`http://` is not. In the notebook page of VS Code or Cursor the button is
-not shown (that page's policy allows an output images only), and a person at
-another computer types. Measured with the real Gemma on the NPU
-(2026-12-16, two runs of `tests/test_demo_notebook.py`, one before and one
-after the microphone was decided once as described above): in each the
-recorded voice's "put the green cube in the bin", sent as the button sends
-it, was heard and the green cube ended in the bin. Measured with a stand-in for Gemma
-(2026-12-16, `tests/test_browser_microphone_device.py`): the same sentence,
-played into a sound device of 48 kHz that Firefox 161 and Chromium 158
-capture, reaches the listener through the button without a break in the
-sound, and the green cube ends in the bin. Measured with both together
+The browser's microphone starts by itself, in a JupyterLab page: nothing is
+pressed, and the live view has no button for it. The picture's first frame
+from the demo starts it. The page asks the browser for its microphone
+(`getUserMedia`), with the browser's echo cancellation, noise suppression
+and gain control on, and the browser asks its user once whether this page
+may use it. Then the page makes an audio context at the 16 kHz the demo
+listens at, in which the browser resamples the sound, takes the samples in
+an audio worklet, and sends them, in the listener's frames of 20 ms, on a
+WebSocket to JupyterLab's own server, which passes them on to the kernel
+(`DemoSoundRelay` in `src/so101_smolvla_sam3/notebook_server.py`, for a
+signed-in user and a page of that server only).
+
+That order is the one the browsers' makers give, and it is why no key and
+no click is needed. `getUserMedia` asks for none
+([W3C, Media Capture and Streams](https://www.w3.org/TR/mediacapture-streams/#dom-mediadevices-getusermedia)):
+the browser's own question is its user's word. A browser holds an audio
+context back on a page that has had no key and no click
+([W3C, Web Audio API, "allowed to start"](https://www.w3.org/TR/webaudio-1.1/#allowed-to-start)),
+but not on a page that captures a microphone: Chrome, "while there is an
+active capture session, autoplay will be allowed"
+([Web Audio, Autoplay Policy and Games](https://developer.chrome.com/blog/web-audio-autoplay));
+Firefox, a page that is "actively capturing" (`IsActivelyCapturingOrHasAPermission`
+in its `dom/media/autoplay/AutoplayPolicy.cpp`); WebKit, the engine of Safari,
+has the same rule in its source (`shouldDocumentAllowWebAudioToAutoPlay` in
+`Source/WebCore/Modules/webaudio/AudioContext.cpp`: a document that is
+capturing) and was not measured here.
+Measured on 2026-12-16 with a sound device of this machine, on a page that
+had had no key and no click: the audio context ran at once in Chrome for
+Testing 158 and in Firefox 161 (`tests/test_browser_microphone_device.py`).
+A browser that holds the context back all the same is met as Chromium's
+[page on autoplay](https://www.chromium.org/audio-video/autoplay/) says:
+the line under the picture reads "The browser holds the microphone's sound
+back until you press a key or click on this page.", and the next key or
+click anywhere on the page starts the sound. Firefox does that with its
+stand-in microphone unless a preference counts the stand-in as a capture,
+which is how the tests reach this case.
+
+A line under the picture says what the microphone does: "Asking the browser
+for its microphone: allow it when the browser asks.", then "This browser's
+microphone is sent to the demo.", or why it is off, with "To turn the
+microphone on, run this cell again.". The voice meter's line reads
+"microphone off: see under the picture" until sound arrives, and then ends
+in "(browser)". The microphone is turned off with the browser's own control
+for it (the microphone symbol in the address bar), after which the browser
+ends the page's microphone and the line says so, or with "stop". One output
+holds the microphone of a window, the one drawn last: when the live cell is
+run again, the earlier output's start or sending ends there and leaves
+nothing behind that would send. One browser sends at a time: when a second
+one begins (another tab, the page loaded again), the first is ended, so
+that no sentence reaches Gemma twice. A failure in the browser (the user
+answered the browser's question with "no", or the browser has no
+microphone) stands in the line under the picture and in the picture's
+transcript, and the relay writes each connection's start, end and refusal
+into JupyterLab's terminal. A browser gives a page its microphone in a
+secure context only: `http://localhost`, the address of a forwarded port,
+is one; the machine's name or address with `http://` is not. In the
+notebook page of VS Code or Cursor no browser's microphone is asked for
+(that page's policy allows an output images only), and a person at another
+computer types.
+
+Measured with the start described here and a stand-in for Gemma
+(2026-12-16, `tests/test_browser_microphone_device.py`): the recorded
+voice's "put the green cube in the bin", played into a sound device of
+48 kHz that Firefox 161 and Chromium 158 capture, reaches the listener
+without a break in the sound and with nothing pressed, and the green cube
+ends in the bin. Measured with the real Gemma on the NPU while the live
+view still had a button for the microphone, which the test pressed
 (2026-12-16, one run of the third test of `tests/test_demo_notebook.py`):
-the same sentence, played into that sound device and captured through the
-button by Chromium 158 and by Firefox 161, after each browser's echo
-cancellation, noise suppression and gain control, was heard by the real
-Gemma as "put the green cube in the bin" (requests of 2.22 s and 2.20 s),
-and the green cube ended in the bin both times. Not measured: a person's
-voice at a real microphone, and a browser on another computer. The
-notebook names the button in section 2 and in a line its live cell prints.
+the same sentence, played into that sound device and captured by Chromium
+158 and by Firefox 161, after each browser's echo cancellation, noise
+suppression and gain control, was heard by the real Gemma as "put the green
+cube in the bin" (requests of 2.22 s and 2.20 s), and the green cube ended
+in the bin both times. Not measured: the start without a button in front of
+the real Gemma, the red and the blue cube spoken into a browser's
+microphone (the third test now speaks "pick up the <colour> cube" for each
+of the three cubes; it has not been run), a person's voice at a real
+microphone, and a browser on another computer. The notebook says in section
+2 and in a line its live cell prints that the microphone starts by itself.
 
 One thing the demo does and the batch runner does not: a command whose 400
 steps end while the cube is still in the gripper goes on until the
@@ -623,7 +662,7 @@ twice for a person at another computer while its one test passed
 display, and once the way it failed: in the launcher's JupyterLab without a
 display, with the picture, a typed command and "stop everything" asked on
 JupyterLab's port only. Since 2026-12-16 that second run also speaks a
-command the way the button "use this browser's microphone" sends one: the
+command the way the live view's output sends a browser's microphone: the
 recorded voice says "put the green cube in the bin" in frames of 20 ms on a
 WebSocket to JupyterLab's port, the real Gemma has to hear it, and the green
 cube has to end in the bin, read from the browser's sound
@@ -631,11 +670,16 @@ cube has to end in the bin, read from the browser's sound
 browser is in that run. A third test of the file has one
 ([the ledger](TESTING_LEDGER.md#t-2026-12-16-a-browser-in-front-of-the-real-gemma)):
 the notebook runs the same way, then Chromium and Firefox, one after the
-other, draw the live cell's output in JupyterLab's page, the button is
-pressed, and the recorded sentence is played into a sound device of 48 kHz
-that the browser captures; the real Gemma has to hear what the browser sends,
-and the green cube has to end in the bin. It is skipped without PipeWire's
-programs, and each browser's case without that browser. Without a model,
+other, draw the live cell's output in JupyterLab's page, with nothing
+pressed, and a recorded sentence is played into a sound device of 48 kHz
+that the browser captures; the real Gemma has to hear what the browser sends.
+The sentence is "pick up the <colour> cube", once for the red, the green and
+the blue cube, each on the layout of the start, and the cube it names has to
+end in the bin: six cases, three cubes in two browsers. Until 2026-12-16 it
+spoke one sentence, for the green cube; that day a person said "pick up the
+green cube" three times and the arm picked the blue cube, then none, then
+the green one. It is skipped without PipeWire's programs, and each browser's
+case without that browser. Without a model,
 `tests/test_meters_without_display.py` runs the start cell's own lines without
 a display, and `tests/test_demo_page_relay.py` asks the real JupyterLab for a
 page's picture and actions the way a browser on another computer does. With
@@ -648,10 +692,10 @@ Since 2026-12-16 three test files have a browser in them
 of the launcher's JupyterLab, in Firefox without a window (driven through
 geckodriver; skipped where either is not installed), and uses it as a person
 does: the picture has to load from JupyterLab's port, a typed command, "new
-layout" and "stop" have to reach the demo, and the button "use this browser's
-microphone" has to send Firefox's stand-in microphone, a tone of 1000 Hz,
+layout" and "stop" have to reach the demo, and the output, with nothing
+pressed, has to send Firefox's stand-in microphone, a tone of 1000 Hz,
 which has to arrive as that tone in the listener's frames. Its first runs
-found two defects that no other test had seen: the button's script named
+found two defects that no other test had seen: the microphone's script named
 `URL`, which in the script of an attribute is the document's address, and
 Firefox never drew the picture's last frame.
 `tests/test_demo_view_in_chromium.py` draws the same output in Chromium
@@ -661,21 +705,28 @@ the ledger it is the Chrome that the Node package puppeteer keeps in its
 cache). It reads the picture's pixels from the page: after each frame the
 demo shows, and after "stop", the picture on the page has to be that frame.
 Chromium, too, never drew the last frame, and drew every other one frame
-late. The button has to send Chromium's stand-in microphone as well. In both
-browsers the button is pressed a second time while its start is under way,
-once in each of the three steps the start waits for (the browser's
-microphone, the audio worklet, the audio context): the page then has to
-hold no microphone, to have opened no connection and to have told the demo
-of no failure, read from the page at the moment the step has ended. In
-Firefox a browser that may not use its microphone has to say why beside the
-button and in the picture's transcript.
+late. The output has to send Chromium's stand-in microphone as well, with
+nothing pressed. Both browsers keep their own autoplay policy, and the page
+has to have had no key and no click when the sound arrives. In both
+browsers the output is drawn a second time while the first one's start is
+under way, once in each of the two steps the start waits for before its
+connection (the browser's microphone, the audio worklet), and once while
+the first one sends: the earlier output then has to hold no microphone, the
+page has to have opened one connection, the later output's, and the demo
+has to have been told of no failure. In Firefox four more cases: a browser
+that holds the audio context back has to say so under the picture and to
+start the sound at the next click or key; a browser that may not use its
+microphone has to say why under the picture and in the picture's
+transcript; when the browser ends the microphone, the sending has to end
+and the line has to say what turns it on again; and an output whose demo is
+gone has to ask for no microphone.
 `tests/test_browser_microphone_device.py` plays the recorded voice into a
 sound device (a PipeWire loopback that `tests/sound_device.py` makes;
 skipped without PipeWire's programs) that each of the two browsers captures
-at 48 kHz, with the button pressed and the demo's own listener reading:
+at 48 kHz, with nothing pressed and the demo's own listener reading:
 the green cube has to end in the bin. Without a browser,
 `tests/test_browser_sound.py` and `tests/test_demo_page_relay.py` send the
-recorded voice the way the button does, to a listener with the real voice
+recorded voice the way the output's script does, to a listener with the real voice
 detector and a stand-in for Gemma, up to the cube in the bin. Not in any
 automated test: the browser's own question whether the page may use the
 microphone, a person's voice at a real microphone, JupyterLab's drawing of a

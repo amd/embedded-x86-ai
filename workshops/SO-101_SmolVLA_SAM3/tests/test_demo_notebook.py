@@ -28,19 +28,22 @@ that port only, at the address the cell's output names for a JupyterLab page.
 
 The same day the person's spoken command was not heard: the kernel had opened its own machine's microphone.
 The second test therefore also speaks a command the way that person's browser sends its microphone since
-(the live view's button, ``demo_view._microphone``): the suite's recorded voice, in frames of 20 ms at the
+(the live view's output, ``demo_view._microphone``): the suite's recorded voice, in frames of 20 ms at the
 pace of their sample clock, on a WebSocket to JupyterLab's port. Gemma has to hear it and the arm has to
-put that cube into the bin. The browser itself is not in this test: that its button captures and sends is
+put that cube into the bin. The browser itself is not in this test: that it captures and sends is
 ``test_demo_view_in_firefox`` and ``test_demo_view_in_chromium``.
 
 The third test has the browser in it, with the real models: the notebook runs as in the second test, and
-then a browser on this machine draws the live cell's output in JupyterLab's page, its button "use this
-browser's microphone" is pressed, and the recorded voice's sentence is played into a sound device of 48 kHz
-that the browser captures (``sound_device``, as in ``test_browser_microphone_device``, which has a stand-in
-for Gemma). So Gemma hears what the browser made of the sound, after its echo cancellation, noise
-suppression and gain control, resampled by the browser to 16 kHz. The green cube has to end in the bin.
-One case for Chromium and one for Firefox, on one start of the demo. Skipped without the sound server's
-programs, and each case without its browser.
+then a browser on this machine draws the live cell's output in JupyterLab's page, with nothing pressed,
+and the recorded voice's sentence is played into a sound device of 48 kHz that the browser captures
+(``sound_device``, as in ``test_browser_microphone_device``, which has a stand-in for Gemma). So Gemma
+hears what the browser made of the sound, after its echo cancellation, noise suppression and gain control,
+resampled by the browser to 16 kHz. The sentence is "pick up the <colour> cube", once for each of the
+three cubes, each on the layout of the start, and the cube it names has to end in the bin: on 2026-12-16
+a person said "pick up the green cube" three times and the arm picked the blue cube, then none, then the
+green one, while the test spoke one sentence, for the green cube. One case for each cube in Chromium and
+in Firefox, six cases on one start of the demo. Skipped without the sound server's programs, and each
+case without its browser. The voice is the suite's recorded one: a person's voice is in no test.
 """
 from __future__ import annotations
 
@@ -62,7 +65,9 @@ from limits import BROWSER_S, end
 from so101_smolvla_sam3.demo import HOW_TO_SPEAK, LISTENING
 from so101_smolvla_sam3.demo_console import FRAME_SHAPE
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ROUTE
-from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, MICROPHONE_BUSY, MICROPHONE_IDLE
+from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
+from so101_smolvla_sam3.cube_commands import TEMPLATES
+from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, MICROPHONE_ON
 from so101_smolvla_sam3.models import load_models
 from so101_smolvla_sam3.sapien_config import SAPIEN_PYTHON, SAPIEN_SOURCE
 from so101_smolvla_sam3.voice.commands import voice_ready
@@ -70,8 +75,7 @@ from so101_smolvla_sam3.voice.speech import SyntheticVoice
 from spoken_track import Speaker, monologue
 from test_browser_microphone_device import _chromium, _firefox
 from test_demo_page_relay import RATE, SAMPLES, SOUND, Kernel, _next_frame, jupyterlab
-from test_demo_view_in_chromium import CLICK, TEXT
-from test_demo_view_in_firefox import DRAW, MICROPHONE, SAID
+from test_demo_view_in_firefox import DRAW, HAD_A_KEY_OR_CLICK, MICROPHONE, STATE
 from test_notebooks_launcher import KERNEL, LAUNCHER, NOTEBOOKS, VENV, WORKSHOP, _environment
 from test_voice_notebook import _code_after, _errors, _gemma_answers, _printed
 
@@ -326,8 +330,8 @@ def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view
             assert command["ended"] and command["cube"] == "red", command
             print(ended["printed"].strip())
 
-            # A command spoken at the other computer, as the button "use this browser's microphone" sends
-            # it: on a WebSocket to JupyterLab's port, in the recorded voice.
+            # A command spoken at the other computer, as the live view's output sends that browser's
+            # microphone: on a WebSocket to JupyterLab's port, in the recorded voice.
             before = int(kernel.run(RESULTS)["printed"].split("RESULTS ", 1)[1])
             pcm, _ = monologue(SyntheticVoice(), [SPOKEN], RATE)
             browser = server.socket(f"{page}/{SOUND}")
@@ -362,7 +366,7 @@ def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view
 # What the third test asks the kernel before a browser speaks. The scene is put back to the layout of the
 # start (one bounded wait for the session's own event that it is idle), so that each browser's command meets
 # the same three cubes. And the session's answer to a browser that asks to send its sound is told to the
-# test, as an event: the button's connection is open before the demo's page has been asked for a sender.
+# test, as an event: the page's connection is open before the demo's page has been asked for a sender.
 BEFORE_A_BROWSER_SPEAKS = '''
 import json, threading
 _take, _taken = stack.session.hear_browser, threading.Event()
@@ -377,7 +381,7 @@ print("LAYOUT " + json.dumps({
     "ended": stack.session.wait_idle(120), "seed": stack.session.seed, "results": len(stack.session.results),
 }))
 '''
-# After the button was pressed: one bounded wait for that event, the browser's sender taken.
+# After the output was drawn: one bounded wait for that event, the browser's sender taken.
 A_BROWSER_SENDS = '''
 print("SENDS " + json.dumps({"taken": _taken.wait(%d)}))
 stack.session.hear_browser = _take
@@ -426,14 +430,24 @@ def running_demo(tmp_path_factory):
             kernel.close()
 
 
+# The sentence the third test speaks into a browser's microphone, for each of the three cubes: the one a
+# person said on 2026-12-16 ("pick up the green cube").
+PICK_UP = TEMPLATES[6]
+assert PICK_UP.format(colour="green") == "pick up the green cube"
+# What the microphone's line under the picture says now, for the message of a failed wait.
+LINE = "const [css, done] = arguments; done(document.querySelector(css).textContent);"
+
+
 @pytest.mark.skipif(sound_device.available() is not None, reason=str(sound_device.available()))
+@pytest.mark.parametrize("colour", BIN_CUBE_COLORS)
 @pytest.mark.parametrize("start", [
     pytest.param(_chromium, id="chromium", marks=pytest.mark.skipif(chromium.available() is not None, reason=str(chromium.available()))),
     pytest.param(_firefox, id="firefox", marks=pytest.mark.skipif(
         shutil.which("firefox") is None or shutil.which("geckodriver") is None, reason="not installed: firefox and geckodriver")),
 ])
-def test_from_another_computer_a_command_spoken_into_a_browsers_microphone_is_heard_by_the_real_gemma(running_demo, tmp_path, start):
+def test_from_another_computer_each_cube_named_into_a_browsers_microphone_is_the_cube_the_real_gemma_has_picked(running_demo, tmp_path, start, colour):
     server, kernel, html, _ = running_demo
+    sentence = PICK_UP.format(colour=colour)
 
     def asked(code: str, word: str) -> dict:
         ran = kernel.run(code)
@@ -446,24 +460,22 @@ def test_from_another_computer_a_command_spoken_into_a_browsers_microphone_is_he
             browser = start(device)  # skips Firefox's case where it would capture another source than the test's
             layout = asked(BEFORE_A_BROWSER_SPEAKS, "LAYOUT")
             assert layout["ended"] and layout["seed"] == 0, layout
-            # The live cell's output in JupyterLab's page, as in the tests of the view; the button pressed.
+            # The live cell's output in JupyterLab's page, as in the tests of the view. Nothing is pressed.
             browser.open(f"{server.base}/lab?token={server.token}")
             browser.run(DRAW, html, FRAME_SHAPE[1])
-            browser.run(CLICK, MICROPHONE)
             sends = asked(A_BROWSER_SENDS % BROWSER_S, "SENDS")
-            assert sends["taken"], f"the demo was asked for no sender; beside the button: {browser.run(TEXT, SAID)!r}"
+            assert sends["taken"], f"the demo was asked for no sender; under the picture: {browser.run(LINE, MICROPHONE)!r}"
             # The sentence, spoken into the device the browser captures.
-            pcm, _ = monologue(SyntheticVoice(), [SPOKEN], sound_device.RATE, lead_s=1.0, tail_s=4.0)
+            pcm, _ = monologue(SyntheticVoice(), [sentence], sound_device.RATE, lead_s=1.0, tail_s=4.0)
             player = device.play(pcm, tmp_path / "spoken.wav")
             heard = asked(A_BROWSER_WAS_HEARD % (layout["results"] + 1), "HEARD")
-            print("HEARD", json.dumps(heard))
-            assert heard["ended"], f"no command within 120 s: {heard}; beside the button: {browser.run(TEXT, SAID)!r}"
-            assert heard["cube"] == "green" and heard["in_bin_at_end"], heard
+            print("HEARD", repr(sentence), json.dumps(heard))
+            assert heard["ended"], f"no command within 120 s of {sentence!r}: {heard}; under the picture: {browser.run(LINE, MICROPHONE)!r}"
+            assert heard["cube"] == colour and heard["in_bin_at_end"], (sentence, heard)
             assert heard["source"] == "browser" and heard["error"] is None and not heard["errors"], heard
-            # The browser still sends, and has nothing to say beside the button; pressed again, it stops.
-            assert browser.run(TEXT, MICROPHONE) == MICROPHONE_BUSY and browser.run(TEXT, SAID) == ""
-            browser.run(CLICK, MICROPHONE)
-            assert browser.run(TEXT, MICROPHONE) == MICROPHONE_IDLE and browser.run(TEXT, SAID) == ""
+            # The browser still sends, and the page has had no key and no click.
+            assert browser.run(STATE, MICROPHONE, "on") == MICROPHONE_ON
+            assert browser.run(HAD_A_KEY_OR_CLICK) is False
         finally:
             if player is not None:
                 end(player)

@@ -141,11 +141,9 @@ def _bar(draw: ImageDraw.ImageDraw, rect: tuple, share: float, colour: tuple, ma
 
 
 STOPPED = "stopped; run the live cell again"
-# The live view's button that sends the browser's microphone, as it reads before and while it does
-# (``demo_view``); the voice meter's line names it while the browser's microphone is off.
-MICROPHONE_IDLE = "use this browser's microphone"
-MICROPHONE_BUSY = "stop using this browser's microphone"
-BROWSER_OFF = "microphone off: press the button below"
+# The voice meter's line while the demo listens to a browser's microphone and no browser sends one. The
+# live view's output says why, in its line under the picture (``demo_view``).
+BROWSER_OFF = "microphone off: see under the picture"
 
 
 def voice_state(voice: VoiceLevel, now: float, stopped: bool = False) -> tuple[str, tuple]:

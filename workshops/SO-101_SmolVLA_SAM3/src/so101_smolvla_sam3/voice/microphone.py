@@ -368,8 +368,8 @@ class BrowserMicrophone:
     browser, which may run on another computer, where this machine's microphone does not hear
     them (2026-12-16). Nothing changes over between two microphones while the listener runs.
 
-    The browser sends when its user has pressed the live view's button (``sender``), and stops
-    when the button is pressed again or the page is closed. Between two senders the read blocks:
+    A browser sends from the moment it has drawn the live view (``sender``; ``demo_view`` starts
+    its microphone there), and stops when the view or the page is closed. Between two senders the read blocks:
     no frame arrives, and the picture's voice meter says that the microphone is off. One sender
     at a time: a second one (another tab, the page loaded again) ends the first, and the frames
     the first had sent are dropped.
@@ -491,8 +491,8 @@ class BrowserMicrophone:
 
 
 class BrowserSender:
-    """One browser while it sends its microphone's sound: from the press of the live view's button
-    to its second press, the end of the connection, or the moment another browser takes over."""
+    """One browser while it sends its microphone's sound: from the live view's start of it to the
+    end of the connection, or the moment another browser takes over."""
 
     def __init__(self, microphone: BrowserMicrophone) -> None:
         self._microphone = microphone

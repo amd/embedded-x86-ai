@@ -39,7 +39,10 @@ import websocket
 
 from limits import EVENT_S, PROCESS_S, SPOKEN_S, Deadline, end, ended_after
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ENV, RELAY_ROUTE, DemoPage
-from so101_smolvla_sam3.demo_view import _PIXEL, MICROPHONE_BUSY, MICROPHONE_IDLE, NO_PICTURE, DemoView, StopControl
+from so101_smolvla_sam3.demo_view import (
+    _PIXEL, MICROPHONE_AGAIN, MICROPHONE_ASKS, MICROPHONE_CONNECTS, MICROPHONE_ON, MICROPHONE_WAITS, NO_PICTURE,
+    DemoView, StopControl,
+)
 from so101_smolvla_sam3.notebook_server import LISTENING, NO_LONGER_READ, NO_PAGE
 from so101_smolvla_sam3.demo import LISTENING as SAYS_LISTENING
 from so101_smolvla_sam3.voice.microphone import BrowserMicrophone
@@ -374,7 +377,7 @@ def test_without_a_relay_the_page_has_none_and_the_output_names_the_pages_own_ad
         shown = view.html() + StopControl(view, lambda: [])._asks
         assert f'<img src="{view.page.base}/picture"' in shown
         assert "jupyter-config-data" not in shown and RELAY_ROUTE not in shown and "onload" not in shown
-        # Nor a button for the browser's microphone: without a relay nothing could carry its sound.
+        # Nor anything of the browser's microphone: without a relay nothing could carry its sound.
         assert "data-so101" not in shown and "microphone" not in shown and "WebSocket" not in shown
         # Where the picture does not arrive, the output says what helps in the case of 2026-12-16 too.
         assert f'alt="{NO_PICTURE}"' in shown and "notebooks/run_notebooks.sh" in NO_PICTURE and '"' not in NO_PICTURE
@@ -393,8 +396,13 @@ def test_with_a_relay_the_outputs_script_chooses_the_servers_address_in_jupyterl
         chosen = (f"(function(c){{return c?JSON.parse(c.textContent).baseUrl+'{page.relayed}':'{page.base}'}})"
                   "(document.getElementById('jupyter-config-data'))")
         shown = view.html()
-        # The picture: one pixel first, whose loading sets the chosen address once.
-        assert f'<img src="{_PIXEL}" onload="this.onload=null;this.src={chosen}+\'/picture\'"' in shown
+        # The picture: one pixel first, whose loading sets the chosen address once, and sets what the
+        # loading after it does, the demo's first frame: in a JupyterLab page it starts the microphone.
+        picture = re.search(r'<img src="%s" onload="this.onload=([^"]*);this.src=%s\+\'/picture\'"' % (re.escape(_PIXEL), re.escape(chosen)), shown)
+        assert picture, shown[:600]
+        script = html.unescape(picture.group(1))
+        assert script.startswith("function(){this.onload=null;if(document.getElementById('jupyter-config-data'))(async function(says){")
+        assert script.endswith("})(this.parentElement.querySelector('[data-so101=microphone]'))}")
         assert f'alt="{NO_PICTURE}"' in shown
         # The text box and the two buttons, and the stop cell's button, ask the chosen address.
         assert f"new Image().src={chosen}+'/do?action=command&text='+encodeURIComponent(this.value)" in shown
@@ -405,25 +413,29 @@ def test_with_a_relay_the_outputs_script_chooses_the_servers_address_in_jupyterl
         assert shown.count(page.base) == shown.count(chosen) == 4
         # The script is inside attributes in double quotes.
         assert '"' not in chosen
-        # The button for the browser's microphone: hidden, and shown by a script in a JupyterLab page only.
-        # Its address is the sound's on the relay, with the listener's sample rate and samples per frame.
-        hidden = ("onload=\"if(document.getElementById('jupyter-config-data'))this.nextElementSibling.style.display=''\">"
-                  '<span style="display:none"><button data-so101="microphone" '
-                  f'data-page="{page.relayed}" data-sound="/sound?rate={RATE}&amp;samples={SAMPLES}" ')
-        assert shown.count(hidden) == 1 and shown.count("data-so101=\"microphone\"") == 1
-        assert f">{html.escape(MICROPHONE_IDLE)}</button>" in shown
-        assert f'data-idle="{html.escape(MICROPHONE_IDLE)}" data-busy="{html.escape(MICROPHONE_BUSY)}"' in shown
-        # What the button runs: the capture at the listener's rate, cut into its frames, on a WebSocket.
-        script = html.unescape(re.search(r'data-so101="microphone"[^>]* onclick="([^"]*)"', shown).group(1))
+        # The microphone's line: empty, with what the start asks the server for, the sound's address
+        # on the relay with the listener's sample rate and samples per frame. No button stands for it.
+        line = (f'<span data-so101="microphone" data-page="{page.relayed}" '
+                f'data-sound="/sound?rate={RATE}&amp;samples={SAMPLES}" style="opacity:0.8"></span>')
+        assert shown.count(line) == 1 and shown.count('data-so101="') == 1 and shown.count("<button") == 2
+        assert "onclick" not in script and "display:none" not in shown
+        # What the first frame runs: the capture at the listener's rate, cut into its frames, on a WebSocket.
         for piece in ("navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,"
                       "noiseSuppression:true,autoGainControl:true}})",
                       f"new AC({{sampleRate:{RATE}}})", f"new Int16Array({SAMPLES})", "context.resume()",
-                      "baseUrl+b.dataset.page", "new window.URL(base+b.dataset.sound,location.href)",
+                      "baseUrl+key", "new window.URL(base+says.dataset.sound,location.href)",
+                      # One output at a time holds a window's microphone for a demo: a start ends the one before it.
+                      "if(all[key])all[key]('');all[key]=end;",
+                      # A page that has had no key or click: the next one, anywhere, lets the sound run.
+                      "['pointerdown','keydown'].forEach(function(name){window[how](name,wake,true)})",
                       "new WebSocket(u.href)", "socket.send(m.data)",
                       # A failure in the browser is told to the demo's page, through the relay as well.
                       "new Image().src=base+'/do?action=microphone_failed&text='+encodeURIComponent(why)"):
             assert piece in script, piece
-        assert "RATE" not in script and "SAMPLES" not in script and "127.0.0.1" not in script
+        assert "RATE" not in script and "SAMPLES" not in script and "SAYS_" not in script and "127.0.0.1" not in script
+        # Its texts are in it as they are written, each once.
+        for says in (MICROPHONE_ASKS, MICROPHONE_WAITS, MICROPHONE_CONNECTS, MICROPHONE_ON, MICROPHONE_AGAIN):
+            assert script.count(json.dumps(says)) == 1, says
     finally:
         view.close()
         session.close()
@@ -515,7 +527,7 @@ def test_a_browsers_sound_arrives_through_the_servers_port_frame_by_frame_and_en
         assert [_read(sound)[::2] for _ in range(3)] == [(_frame(number), None) for number in (2, 3, 4)]
         assert (sound.frames, sound.breaks) == (4, 0) and len(sounds) == 1
     finally:
-        browser.close()  # the tab is closed, or the button pressed again
+        browser.close()  # the tab is closed
     assert _read(sound) is None and sound.ended  # the demo's listener learns it: its read returns
     # The server's terminal holds the beginning and the end of the browser's sound: what a browser did
     # is written nowhere else on the kernel's machine (2026-12-16: a microphone that "did not work"
@@ -624,7 +636,7 @@ def test_the_view_hands_a_browsers_sound_to_whoever_listens_for_its_session_and_
 
 def test_a_sentence_spoken_into_a_browser_reaches_the_listener_through_the_servers_port_and_its_cube_the_bin(monkeypatch, server):
     """The whole way of a spoken command from another computer, without a model: the recorded voice,
-    sent as the button sends a browser's microphone; the notebooks' server; the page; the listener the
+    sent as the live view sends a browser's microphone; the notebooks' server; the page; the listener the
     live cell starts (``DemoStack.listen``), with the real voice detector; the session's pick. Silero
     has to find the speech in what arrives: frames lost or out of order on the way would be no voice."""
     from so101_smolvla_sam3.demo import DemoStack

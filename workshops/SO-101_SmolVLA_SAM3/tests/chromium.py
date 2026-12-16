@@ -8,7 +8,11 @@ stream at different moments (``demo_page``). So the live view is drawn in both.
 This drives a Chromium through its own DevTools protocol (JSON over a WebSocket, read with the
 ``websocket`` package that Jupyter's server brings), with no driver program between. The browser gets a
 stand-in microphone (Chromium's own, beeps, by ``--use-fake-device-for-media-stream``) and answers the
-permission question itself (``--use-fake-ui-for-media-stream``).
+permission question itself (``--use-fake-ui-for-media-stream``): a test cannot press the browser's own
+dialog. Everything else is the browser's own: its autoplay policy, which holds sound back on a page that
+has had no key or click, is not switched off, and a script a test runs does not count as such a key or
+click (``run``). Until 2026-12-16 both were otherwise, and no test could show whether the live view's
+microphone starts without a press.
 
 A test that needs it is skipped where no Chromium is found (``available``): one of the programs
 ``PROGRAMS`` on the path, or the Chrome that the Node package puppeteer keeps under ``~/.cache/puppeteer``.
@@ -67,7 +71,7 @@ class Chromium:
         self._process = subprocess.Popen(
             [program(), "--headless", f"--remote-debugging-port={port}", f"--user-data-dir={self._profile}",
              *(() if sound_device else ("--use-fake-device-for-media-stream",)), "--use-fake-ui-for-media-stream",
-             "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-sandbox", "about:blank"],
+             "--no-first-run", "--no-sandbox", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env={**os.environ, **(environment or {})})
         try:
             # The browser's own line that it listens. Its output ends when it could not start, and
@@ -122,13 +126,13 @@ class Chromium:
 
     def run(self, script: str, *arguments):
         """As ``Firefox.run``: run ``script`` in the page and return what it hands to its last argument,
-        a function. The script counts as the user's own act, as a click does."""
+        a function. The script is not the user's act: the page has had no key and no click by it."""
         self._script += 1
         number = self._script
         call = ("(function () { const done = value => %s(JSON.stringify({number: %d, value: value === undefined"
                 " ? null : value})); (function () { %s }).apply(null, %s.concat([done])); })()"
                 % (DONE, number, script, json.dumps(list(arguments))))
-        event = self._ask("Runtime.evaluate", {"expression": call, "userGesture": True}, until=(
+        event = self._ask("Runtime.evaluate", {"expression": call, "userGesture": False}, until=(
             "Runtime.bindingCalled", lambda called: called["name"] == DONE and json.loads(called["payload"])["number"] == number))
         return json.loads(event["payload"])["value"]
 

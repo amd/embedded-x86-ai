@@ -14,8 +14,8 @@
   follows from such figures and the code's step counts.
 - Section 2 says where the live view prints its example commands, and the command it quotes itself is one
   of them (demo_view.EXAMPLE_COMMANDS).
-- Section 2 and the live cell say whose microphone listens, and name the live view's button that sends the
-  microphone of a browser on another computer, by the words that stand on it (demo_view.MICROPHONE_IDLE).
+- Section 2 and the live cell say whose microphone listens, that the live view starts the microphone of a
+  browser by itself, and what its line under the picture then reads (demo_view.MICROPHONE_ON).
 - Three words stay apart through the whole notebook: a command is what the user says or types, the robot
   command is what Gemma generates from it, and a pick is the arm's run.
 """
@@ -26,7 +26,7 @@ import re
 from pathlib import Path
 
 from so101_smolvla_sam3.demo import GIVE_UP_AFTER
-from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, MICROPHONE_IDLE
+from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, MICROPHONE_ON
 from so101_smolvla_sam3.pick_place import DEFAULT_STEPS_PER_PICK
 
 WORKSHOP = Path(__file__).resolve().parents[1]
@@ -177,23 +177,27 @@ def test_section_2_says_where_the_example_commands_are_printed_and_quotes_one_of
     section = next(cell for cell in _markdown() if cell.startswith("## 2. Live Demo"))
     give_a_command = section.split("**What happens.**")[0]
     assert "example commands under the text box and the buttons" in give_a_command
-    quoted = re.findall(r'"([^"]+)"', give_a_command)
+    quoted = re.findall(r'"([^"]+)"', give_a_command.split("Whose microphone")[0])
     assert quoted and all(sentence in EXAMPLE_COMMANDS for sentence in quoted)
 
 
-def test_section_2_and_the_live_cell_say_whose_microphone_listens_and_name_the_button_for_a_browser_elsewhere():
+def test_section_2_and_the_live_cell_say_whose_microphone_listens_and_that_a_browsers_starts_with_nothing_pressed():
     """2026-12-16: in the browser of another computer the notebook said "say a command", and nothing heard it.
 
     The kernel opens the microphone (``DemoStack.listen``), so it is the one of the kernel's machine. A
-    browser on another computer sends its own with a button of the live view, in JupyterLab only
-    (``demo_view._microphone``); the section names that button by the words that stand on it."""
+    browser on another computer sends its own, in JupyterLab only, and the live view starts that by
+    itself (``demo_view._first_frame``): the section names no button for it, and quotes what the line
+    under the picture reads when the microphone is sent."""
     section = next(cell for cell in _markdown() if cell.startswith("## 2. Live Demo"))
     give_a_command = section.split("**What happens.**")[0]
     assert "**In JupyterLab** (started with `notebooks/run_notebooks.sh`) it is the microphone of the computer your browser runs on" in give_a_command
-    assert f"Press **{MICROPHONE_IDLE}** under the picture and allow the microphone when the browser asks" in give_a_command
-    assert "**In VS Code or Cursor** there is no such button: the demo listens to the microphone of the machine this notebook's kernel runs on" in give_a_command
+    assert "The live view starts it by itself, with nothing to press: allow the microphone when the browser asks" in give_a_command
+    assert f'The line under the picture then reads "{MICROPHONE_ON}"' in give_a_command
+    assert "running this cell again turns it on" in give_a_command
+    assert "**In VS Code or Cursor** the demo listens to the microphone of the machine this notebook's kernel runs on" in give_a_command
     controls = section.split("**Controls.**")[1].split("**How a pick ends.**")[0]
-    assert f"- **{MICROPHONE_IDLE}**, in JupyterLab only," in controls
+    assert re.findall(r"^- \*\*([^*]+)\*\*", controls, re.M) == ["new layout", "stop"]  # the view's two buttons
+    assert "use this browser's microphone" not in "\n".join(_markdown())
     cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
     live = next("".join(c["source"]) for c in cells if c["cell_type"] == "code" and "stack.listen()" in "".join(c["source"]))
     # The cell prints the stack's own sentence on how to be heard, whichever microphone it is.

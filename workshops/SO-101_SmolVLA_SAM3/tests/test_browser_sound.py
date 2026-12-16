@@ -27,7 +27,7 @@ import pytest
 
 from limits import EVENT_S, SPOKEN_S
 from so101_smolvla_sam3.demo import HOW_TO_SPEAK, LISTENING
-from so101_smolvla_sam3.demo_console import BROWSER_OFF, MICROPHONE_IDLE, RED, VoiceLevel, voice_state
+from so101_smolvla_sam3.demo_console import BROWSER_OFF, RED, VoiceLevel, voice_state
 from so101_smolvla_sam3.demo_page import RELAY_ENV, RELAY_ROUTE
 from so101_smolvla_sam3.voice.intents import Intent, ParsedCommand
 from so101_smolvla_sam3.voice.microphone import (
@@ -194,7 +194,7 @@ def test_a_sender_ends_once_and_what_it_puts_afterwards_is_dropped():
     late = []
     sender.when_ended(lambda: late.append("at once"))  # asked after the end: told at once
     assert late == ["at once"]
-    # The microphone lives on: the next press of the button is its next sender.
+    # The microphone lives on: the next browser that draws the live view is its next sender.
     again = microphone.sender(RATE, SAMPLES)
     again.put(_frame(2))
     assert _read(microphone) == Frame(_frame(2), _read_time(again, microphone), None, True)
@@ -336,9 +336,9 @@ def test_a_listener_for_the_browser_reads_what_browsers_send_and_never_opens_thi
         first = microphone.sender(RATE, SAMPLES)
         _send(first)
         assert heard.loud.wait(EVENT_S)  # the browser's frames went the microphone's way: offset, level, voice detector
-        first.end()  # the button pressed again: the listener waits, on the same microphone
+        first.end()  # the browser's page was closed: the listener waits, on the same microphone
         heard.loud.clear()
-        second = microphone.sender(RATE, SAMPLES)  # and pressed once more
+        second = microphone.sender(RATE, SAMPLES)  # and the live view drawn in a browser again
         _send(second)
         assert heard.loud.wait(EVENT_S)
         assert listener.sound is microphone and listener.error is None and listener.overflows == 0
@@ -474,11 +474,16 @@ def test_in_a_kernel_of_the_notebooks_server_the_stack_listens_to_the_browser_an
         assert stack.listen() is True
         assert isinstance(stack.listener.sound, BrowserMicrophone)
         assert session.voice.available and session.voice.error is None and session.voice.source == "browser"
-        # No browser sends yet: the voice meter's line says so and how to change it, as do the
-        # transcript and the sentence the live cell prints.
+        # No browser sends yet: the voice meter's line says so and where the reason stands. The
+        # transcript and the sentence the live cell prints say whose microphone it is; neither names
+        # a button, there is none.
         assert voice_state(session.voice, session.voice.time + 10) == (BROWSER_OFF, RED)
-        assert _kinds(session, "note")[-1] == LISTENING["browser"] and MICROPHONE_IDLE in LISTENING["browser"]
-        assert stack.how_to_speak == HOW_TO_SPEAK["browser"] and MICROPHONE_IDLE in stack.how_to_speak
+        assert BROWSER_OFF == "microphone off: see under the picture"
+        assert _kinds(session, "note")[-1] == LISTENING["browser"] and stack.how_to_speak == HOW_TO_SPEAK["browser"]
+        for says in (LISTENING["browser"], HOW_TO_SPEAK["browser"]):
+            assert "the microphone of the browser that shows this view" in says
+            assert "press" not in says and "button" not in says
+        assert "allow it when your browser asks" in HOW_TO_SPEAK["browser"]
 
         sender = session.hear_browser(RATE, SAMPLES)
         assert isinstance(sender, BrowserSender) and session.hear_browser(48000, 960) is None

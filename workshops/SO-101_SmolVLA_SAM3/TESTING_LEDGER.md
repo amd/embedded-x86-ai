@@ -5387,3 +5387,116 @@ Each is one sample of one sentence. After the run nothing listened on port
   change adds imports (one import line gains two names), three texts, a
   fixture and the test, and alters no line of those two tests. All four
   tests of the file are collected.
+
+<a id="t-2026-12-16-the-browsers-microphone-starts-by-itself"></a>
+## 2026-12-16 — The browser's microphone starts by itself: the browsers' documented order, measured, and the three cubes spoken into a browser
+
+The user called the button "use this browser's microphone" a hack and asked
+for the way the browsers themselves give for it. The button is gone: the
+live view's output starts the browser's microphone when its picture's first
+frame from the demo has loaded, in a JupyterLab page only.
+
+**What the makers' documents say** (read on 2026-12-16):
+
+| Step | Document | What it says |
+|---|---|---|
+| The microphone, `getUserMedia` | W3C, Media Capture and Streams, `getUserMedia()` | The document has to be fully active and in view; the browser asks its user for permission. No key and no click is asked for. |
+| The audio context | W3C, Web Audio API 1.1, "allowed to start" | A browser may hold a context in the state "suspended" until the page has had a key or click; `resume()` then stays unanswered. |
+| The audio context on a page that captures | Chrome, "Web Audio, Autoplay Policy and Games" (developer.chrome.com/blog/web-audio-autoplay) | "while there is an active capture session, autoplay will be allowed" |
+| The same | Firefox's source, `dom/media/autoplay/AutoplayPolicy.cpp`, `IsActivelyCapturingOrHasAPermission` | A page that is actively capturing a camera or microphone, or holds a stored permission for one, may play. |
+| The same | WebKit's source, `Source/WebCore/Modules/webaudio/AudioContext.cpp`, `shouldDocumentAllowWebAudioToAutoPlay` | A document that is capturing may start a context. |
+| A context that is held back all the same | Chromium, chromium.org/audio-video/autoplay | Read the context's state, and call `resume()` after the first key or click. |
+| The samples | web.dev, "How to process audio from the user's microphone" | An audio worklet. |
+| The tests' browsers | webrtc.org, "Testing" | Chrome's `--use-fake-ui-for-media-stream`, Firefox's `media.navigator.streams.fake` and `media.navigator.permission.disabled`. |
+
+So the order is: the microphone first, the audio context after it. Then no
+key and no click is needed, and none was built in.
+
+**Measured** (`/tmp/so101-probe/probe_real.py`, 21:40, no model): a page
+that has had no key and no click (`navigator.userActivation.hasBeenActive`
+is false) asks for the microphone, then makes an audio context of 16 kHz
+and calls `resume()`; the state of the context when `resume()` answers, or
+3 s after the call when it does not. 5 scenarios; the outcome of each is
+the state read.
+
+| Browser | Microphone | State of the audio context |
+|---|---|---|
+| Firefox 161.0 | its stand-in (`media.navigator.streams.fake`) | suspended; `resume()` unanswered after 3 s |
+| Firefox 161.0 | its stand-in, counted as a capture (`media.navigator.permission.fake`) | running |
+| Firefox 161.0 | a sound device of this machine (`tests/sound_device.py`, PipeWire) | running |
+| Chrome for Testing 158 (headless shell) | its stand-in | running |
+| Chrome for Testing 158 (headless shell) | a sound device of this machine | running |
+
+The first row is Firefox's own exception, in
+`DeviceListener::CapturingSource` of its `dom/media/MediaManager.cpp`:
+"Fake Camera and Microphone only count if there is no fake permission".
+Earlier that evening the agent had measured that row only and told the user
+that Firefox waits for a key or click; that statement was wrong for a real
+microphone and is withdrawn (`AGENT_MISTAKES.md`).
+
+**The change.**
+
+- `src/so101_smolvla_sam3/demo_view.py`: no button. A line under the
+  picture says what the microphone does. The start runs in the documented
+  order. One output holds the microphone of a window, the one drawn last.
+  Where a browser holds the context back, the line says so and the next key
+  or click on the page starts the sound.
+- `tests/chromium.py`, `tests/firefox.py`: the browsers keep their own
+  autoplay policy (the flag and the two preferences that switched it off
+  are removed), and a script a test runs is no key and no click. Firefox's
+  stand-in counts as a capture (`media.navigator.permission.fake`), except
+  in the test of a browser that holds the context back and in the tests of
+  the sound device.
+- `notebooks/pick_place_demo.ipynb` (section 2) and `README.md` say that
+  the microphone starts by itself and how it is turned off.
+
+**Tests**, the fifteen test files of the entries before, without a model,
+the graphics processor and the NPU not used:
+
+| Run | Time, exit status | Command | Scenarios | Passed | Failed |
+|---|---|---|---|---|---|
+| `so101-no-model-1216-2150` (tmux) | 21:50:36 to 21:53:49, exit 0, 192.60 s in pytest | `env -u SO101_DEMO_PAGE_ROUTE DISPLAY=:0 PYTHONPATH=src timeout 900 .venv/bin/python -m pytest <the fifteen files> -v --tb=short -rA -p no:cacheprovider` (`/tmp/so101-runs/so101-no-model-1216-2150.log`) | 325 | 325 | 0 |
+
+| File | Scenarios | What is new |
+|---|---|---|
+| `tests/test_demo_view_in_firefox.py` | 12 | Nothing is pressed, and the page has had no key and no click when the sound arrives. A browser that holds the context back says so and starts at the next click, and at the next key (2). An output drawn while an earlier one starts, in each of 2 steps, and while it sends (3). The browser ends the microphone (1). An output whose demo is gone asks for no microphone (1). |
+| `tests/test_demo_view_in_chromium.py` | 5 | The same without a press, and the three cases of a later output. |
+| `tests/test_browser_microphone_device.py` | 2 | Firefox and Chromium capture a sound device with every setting of the autoplay policy as a person's browser has it; nothing is pressed; the green cube ends in the bin (stand-in for Gemma). |
+| `tests/test_demo_page_relay.py` | 15 | The output holds no button for the microphone, and the script's pieces. |
+| `tests/test_browser_sound.py` | 21 | The texts. |
+| `tests/test_demo_notebook_text.py` | 8 | Section 2 names no button and quotes the line's text. |
+| `tests/test_limits.py`, `test_demo.py`, `test_demo_console.py`, `test_voice_continuous.py`, `test_notebooks_launcher.py`, `test_sam3_reference_env.py`, `test_setup_targets.py`, `test_spoken_track_score.py`, `test_voice_recordings.py` | 8, 21, 5, 24, 5, 8, 23, 2, 166 | none |
+
+**The three cubes, spoken: which test covers what.** On 2026-12-16 the user
+said "pick up the green cube" three times; the arm picked the blue cube,
+then none, then the green one. Gemma's answers in the user's
+`notebooks/logs/flm-server.log` at 21:01:40 and 21:01:58 were
+`pick blue cube: pick up the green cube`: the robot command names blue, the
+words Gemma heard say green.
+
+| Way of the sentence | Test | Red | Green | Blue | Run with the real Gemma |
+|---|---|---|---|---|---|
+| One clip of the recorded voice, sent to Gemma | `tests/test_gemma_cube_commands_integration.py`, 10 sentences for each cube, "pick up the <colour> cube" among them, and 7 that must move no cube | yes | yes | yes | `suite-2`: 35 of 37 as they should be, 28 of the 30 picks gave their cube, none another cube |
+| The listener's windows, from sound that keeps coming | `tests/test_gemma_listening_integration.py` | yes | no | no | run (entries before) |
+| A browser's microphone, the whole demo | third test of `tests/test_demo_notebook.py` | until this entry: no; now: yes | yes | until this entry: no; now: yes | green: 2 of 2 on 2026-12-16 at 20:27, with the button. The six cases of this entry: **not run** |
+
+The third test of `tests/test_demo_notebook.py` now speaks "pick up the
+<colour> cube" for the red, the green and the blue cube into the sound
+device that Chromium and Firefox capture, each on the layout of the start
+(seed 0, on which the three typed picks of `live-picks-232349` each ended
+in the bin), and requires that the cube the sentence names ends in the bin:
+6 cases. They are collected (8 tests in the file) and were not run: at
+21:55 another workload of the user ran on the machine (a pose estimation
+service with 10.6 GiB of resident memory among it; 6.9 GiB of 31.9 GiB
+available, 5.9 GiB of graphics memory in use).
+
+**Not measured.**
+
+- The six cases with the real Gemma, and with them the start without a
+  button in front of the real models.
+- A person's voice: every test speaks with the suite's recorded voice. The
+  two wrong answers above came from a person's voice.
+- The browser's own question whether the page may use the microphone (the
+  tests' browsers answer it themselves), the browser's own control that
+  ends the microphone (the test gives the track the browser's event
+  "ended"), Safari, and a browser on another computer than the kernel's.

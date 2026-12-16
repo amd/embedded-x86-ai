@@ -1,7 +1,7 @@
 """notebooks/run_notebooks.sh: the kernel it registers and the Jupyter server it starts.
 
 The tests run the launcher itself, with JUPYTER_DATA_DIR in a temporary directory, so the user's own kernels are
-not touched. They need ipykernel and JupyterLab in the workshop's .venv (scripts/setup_voice.sh), as the launcher
+not touched. They need ipykernel and JupyterLab in the workshop's .venv (make setup), as the launcher
 does.
 """
 import json
@@ -58,28 +58,26 @@ def test_the_simulators_checkout_lies_in_the_workshop_where_a_restart_of_the_mac
     assert "third_party/" in (WORKSHOP / ".gitignore").read_text(encoding="utf-8").splitlines()
 
 
-def test_launcher_sets_up_the_sapien_twin_when_its_checkout_is_missing(tmp_path):
-    """Without the simulator's checkout the launcher clones and installs it, where sapien_config says it lies.
+def test_make_setup_sapien_sets_up_the_twin_when_its_checkout_is_missing():
+    """Without the simulator's checkout `make setup-sapien` (a step of `make setup`, which the launcher runs) clones
+    and installs it, where sapien_config says it lies.
 
-    The launcher hands the setup script no path: the script reads the same SAPIEN_SOURCE. The checkout is renamed
-    for the test (no directory, .venv-sapien pointing at it) and put back afterwards. The launcher's clone needs
-    the network, as the setup script does.
-    """
-    assert (SAPIEN_SOURCE / ".git").is_dir(), "the SAPIEN twin is not set up (scripts/setup_sapien_env.sh)"
+    The make target hands the setup script no path: the script reads the same SAPIEN_SOURCE. The checkout is renamed
+    for the test (no directory, .venv-sapien pointing at it) and put back afterwards. The clone needs the network."""
+    assert (SAPIEN_SOURCE / ".git").is_dir(), "the SAPIEN twin is not set up (make setup-sapien)"
     aside = SAPIEN_SOURCE.with_name(SAPIEN_SOURCE.name + ".test-aside")
     assert not aside.exists(), f"{aside} is left from an earlier run; move it back to {SAPIEN_SOURCE}"
     SAPIEN_SOURCE.rename(aside)
     try:
-        subprocess.run([str(LAUNCHER), "--kernel-only"], env=_environment(tmp_path), check=True, timeout=300)
+        subprocess.run(["make", "-C", str(WORKSHOP), "setup-sapien"], check=True, timeout=300)
         head = subprocess.run(["git", "-C", str(SAPIEN_SOURCE), "rev-parse", "HEAD"],
                               check=True, capture_output=True, text=True).stdout.strip()
         assert head == SAPIEN_COMMIT
         imported = subprocess.run([str(SAPIEN_PYTHON), "-c", "import so101_sim; print(so101_sim.__file__)"],
                                   check=True, capture_output=True, text=True, timeout=120).stdout.strip()
         assert Path(imported).is_relative_to(SAPIEN_SOURCE)
-        assert (tmp_path / "jupyter" / "kernels" / KERNEL / "kernel.json").is_file()  # and it went on to the kernel
     finally:
-        # The checkout that was there before the test comes back, whatever the launcher did.
+        # The checkout that was there before the test comes back, whatever the make target did.
         if SAPIEN_SOURCE.exists():
             shutil.rmtree(SAPIEN_SOURCE)
         aside.rename(SAPIEN_SOURCE)

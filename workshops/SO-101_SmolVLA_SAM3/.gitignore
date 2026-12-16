@@ -18,3 +18,5 @@ notebooks/logs/
 # cloned by scripts/setup_sapien_env.sh. Models are never here: the Gemma files live in the
 # Hugging Face cache, the Silero model in the silero-vad package.
 third_party/
+# What `make setup` writes: its status and log, and its lock.
+.setup/

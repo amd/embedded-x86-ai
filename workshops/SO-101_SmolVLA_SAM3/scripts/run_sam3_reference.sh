@@ -88,10 +88,15 @@ export MIOPEN_FIND_MODE=FAST
 # This machine has no such board interface; its counterpart is the ACPI platform
 # profile. Its value is passed on as it is, so a build in another profile is refused.
 profile="$(cat /sys/firmware/acpi/platform_profile 2>/dev/null || true)"
+# A machine without that file (2026-12-15: this one) has the desktop's power profile service instead;
+# its names for the same three profiles are performance, balanced and power-saver.
+if [[ -z "$profile" ]] && command -v powerprofilesctl >/dev/null 2>&1; then
+  profile="$(powerprofilesctl get 2>/dev/null || true)"
+fi
 case "$profile" in
   performance) export SAM3_EC_POWER_MODE=performance ;;
   balanced)    export SAM3_EC_POWER_MODE=balanced ;;
-  low-power)   export SAM3_EC_POWER_MODE=quiet ;;
+  low-power|power-saver) export SAM3_EC_POWER_MODE=quiet ;;
 esac
 
 cd "$checkout"

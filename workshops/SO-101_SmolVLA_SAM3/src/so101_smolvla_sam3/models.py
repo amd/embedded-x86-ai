@@ -58,6 +58,11 @@ def load_models(path: Path = MODELS_FILE) -> dict:
     return data
 
 
+# Of the language model the SmolVLA checkpoint names, the files nothing here reads: its repository's ONNX exports
+# (5.9 GB). scripts/setup_motion.sh leaves them out, and the setup check asks for the snapshot without them.
+MOTION_LANGUAGE_MODEL_SKIPPED = ["onnx/*"]
+
+
 def motion_checkpoint() -> str:
     """The SmolVLA checkpoint of the runs, a Hugging Face repository."""
     return str(load_models()["motion"]["checkpoint"])

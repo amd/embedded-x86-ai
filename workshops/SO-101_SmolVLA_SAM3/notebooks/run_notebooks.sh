@@ -7,24 +7,29 @@
 #     shown as "SO-101 SmolVLA notebooks"
 # The kernel is the workshop's own Python (../.venv) with the workshop's
 # package on its path (PYTHONPATH=../src), the way the workshop's scripts run
-# it. It needs ipykernel and JupyterLab in that environment:
-# ../scripts/setup_voice.sh installs them. The notebooks name this kernel, so
-# it is preselected.
+# it. It needs ipykernel and JupyterLab in that environment: `make setup`
+# installs them. The notebooks name this kernel, so it is preselected.
 #
-# Before anything else it sets up the SAPIEN twin when it is missing
-# (../scripts/setup_sapien_env.sh), in every mode below.
+# Every mode but --kernel-only first runs `make setup` in the workshop: the
+# setup is a chain of make targets that does nothing for what is already in
+# place (README.md, Quick start). --kernel-only is what the editor runs when
+# the folder is opened (`make open-check`) and what `make setup-kernel` runs:
+# it registers the kernel and sets nothing else up.
 #
 # Usage:
-#   ./run_notebooks.sh                register the kernel, start JupyterLab in
-#                                     this directory and open the browser
+#   ./run_notebooks.sh                make setup, register the kernel, start
+#                                     JupyterLab in this directory and open
+#                                     the browser
 #   ./run_notebooks.sh --no-browser   the same without a browser; JupyterLab
 #                                     prints its address with the access token
 #   ./run_notebooks.sh --kernel-only  register the kernel and stop
 #   ./run_notebooks.sh --port N       serve on port N (default: JUPYTER_PORT or 8888)
 #
 # VS Code / Cursor, either way:
-#   a) ./run_notebooks.sh --kernel-only   (once), open the notebook, then
-#      "Select Kernel" -> "Jupyter Kernel..." -> "SO-101 SmolVLA notebooks".
+#   a) `make setup` once (opening the workshop folder runs `make open-check`,
+#      which registers the kernel and says what is missing: .vscode/tasks.json),
+#      open the notebook, then "Select Kernel" -> "Jupyter Kernel..." ->
+#      "SO-101 SmolVLA notebooks".
 #   b) ./run_notebooks.sh --no-browser, then "Select Kernel" ->
 #      "Existing Jupyter Server..." and paste the printed address. The same
 #      kernel is offered there.
@@ -52,28 +57,16 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+# --- The setup: the make targets, in every mode but --kernel-only ------------
+if [[ "$KERNEL_ONLY" -eq 0 ]]; then
+  "${MAKE:-make}" -C "$WORKSHOP" setup || die "make setup failed - see $WORKSHOP/.setup/setup.log"
+fi
+
 # --- Readiness: the workshop's Python with the kernel in it -------------------
 VENV="$WORKSHOP/.venv"
-[[ -x "$VENV/bin/python" ]] || die "no Python at $VENV/bin/python - create .venv as README.md, Environment, says"
+[[ -x "$VENV/bin/python" ]] || die "no Python at $VENV/bin/python - run make setup in $WORKSHOP"
 "$VENV/bin/python" -c 'import ipykernel, jupyter_client' \
-  || die "ipykernel / jupyter_client are not installed in $VENV - run $WORKSHOP/scripts/setup_voice.sh"
-
-# --- The SAPIEN twin: set up when it is missing ------------------------------
-# The simulator's source is checked out in the workshop (third_party/, not in
-# git), and its environment (.venv-sapien) holds only a pointer to that
-# checkout. The two paths are the ones the notebooks check
-# (so101_smolvla_sam3.sapien_config); when either is missing the setup script, which
-# reads the same two paths, puts both in place (it needs the network for the
-# clone).
-SAPIEN_PATHS="$(PYTHONPATH="$WORKSHOP/src" "$VENV/bin/python" -c \
-  'from so101_smolvla_sam3.sapien_config import SAPIEN_PYTHON, SAPIEN_SOURCE; print(SAPIEN_SOURCE); print(SAPIEN_PYTHON)')" \
-  || die "could not read the SAPIEN twin's paths from so101_smolvla_sam3.sapien_config"
-{ read -r SAPIEN_SOURCE_DIR; read -r SAPIEN_PYTHON_BIN; } <<<"$SAPIEN_PATHS"
-if [[ ! -d "$SAPIEN_SOURCE_DIR/.git" || ! -x "$SAPIEN_PYTHON_BIN" ]]; then
-  echo "The SAPIEN twin is missing ($SAPIEN_SOURCE_DIR or $SAPIEN_PYTHON_BIN); running scripts/setup_sapien_env.sh"
-  "$WORKSHOP/scripts/setup_sapien_env.sh" \
-    || die "scripts/setup_sapien_env.sh failed - the pick-and-place notebooks need the SAPIEN twin"
-fi
+  || die "ipykernel / jupyter_client are not installed in $VENV - run make setup in $WORKSHOP"
 
 # --- The kernel: the workshop's Python, its package on the path --------------
 # The start command is the interpreter itself, so interrupting a cell reaches
@@ -107,7 +100,7 @@ if [[ "$KERNEL_ONLY" -eq 1 ]]; then
 fi
 
 # --- JupyterLab, serving this directory --------------------------------------
-"$VENV/bin/python" -c 'import jupyterlab' || die "jupyterlab is not installed in $VENV - run $WORKSHOP/scripts/setup_voice.sh"
+"$VENV/bin/python" -c 'import jupyterlab' || die "jupyterlab is not installed in $VENV - run make setup in $WORKSHOP"
 # JupyterLab saves its layout (open tabs, the file browser's folder) per user,
 # by default in one directory that every JupyterLab server of the user shares.
 # This launcher keeps its own. With the shared one the browser reopens the tabs

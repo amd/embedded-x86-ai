@@ -5290,3 +5290,42 @@ each time.
 
 **Not measured.** The whole suite with the limit in force, and with it the
 tests with the real models under pytest-timeout's signal.
+
+<a id="t-2026-12-16-the-notebook-after-the-microphone-was-decided-once"></a>
+## 2026-12-16 — The demo notebook's run from another computer with the real models, after the microphone was decided once
+
+The two entries before name `tests/test_demo_notebook.py` as changed and not
+run. The user stopped the demo and asked for the run.
+
+**Before the launch** (20:13:01): nothing listened on the Gemma port 8082, no
+Gemma, SAM 3 or SAPIEN process ran, 24 GB of memory were available, the load
+average was 0.25, the tree was commit `1e42edb` with `src` and `tests`
+unchanged.
+
+| Run | Time, exit status | Command | Scenarios | Passed | Failed |
+|---|---|---|---|---|---|
+| `so101-nbtest-1216-2013` (tmux) | 20:13:11 to 20:15:20, exit 0 | `env -u DISPLAY -u SO101_DEMO_PAGE_ROUTE PYTHONPATH=src .venv/bin/python -m pytest tests/test_demo_notebook.py -k from_another_computer -v --tb=short -rA -s -p no:cacheprovider` (`/tmp/so101-runs/so101-nbtest-1216-2013.log`) | 1 | 1 | 0 |
+
+128.32 s in pytest, with the real Gemma 4 on the NPU, SAM 3, SmolVLA and
+SAPIEN, in the launcher's JupyterLab without a display, under the suite's
+limit of 1200 s (the head of the run names it, method `signal`).
+
+What the run printed:
+
+- the typed command: `"cube": "red"`, ended;
+- the spoken command, the recorded voice's "put the green cube in the bin"
+  in 786 frames of 20 ms on a WebSocket to JupyterLab's port: Gemma heard
+  "put the green cube in the bin" in a request of 2.26 s, the cube was
+  green and in the bin at the end, the session's microphone was the
+  browser's (`"source": "browser"`), the listener had no error;
+- the picture's transcript had the note `press "use this browser's
+  microphone" under the picture, then say a command` before the first
+  command, and the live cell had printed how to speak (both asserted).
+
+It is one sample of one sentence; with the run of 14:08:53, before the
+change, the recorded sentence was heard in 2 of 2 runs.
+
+**Not measured.** No browser is in this run: the test sends the sound as the
+button does. A sentence that a browser captured from a sound device, heard
+by the real Gemma, is still in no run. The file's first scenario, on a
+display, was not run.

@@ -273,10 +273,10 @@ the address of a forwarded port, is one; the machine's name or address with
 `http://` is not. In the notebook page of VS Code or Cursor the button is
 not shown (that page's policy allows an output images only), and a person at
 another computer types. Measured with the real Gemma on the NPU
-(2026-12-16, one run of `tests/test_demo_notebook.py`, before the microphone
-was decided once as described above): the recorded voice's
-"put the green cube in the bin", sent as the button sends it, was heard and
-the green cube ended in the bin. Measured with a stand-in for Gemma
+(2026-12-16, two runs of `tests/test_demo_notebook.py`, one before and one
+after the microphone was decided once as described above): in each the
+recorded voice's "put the green cube in the bin", sent as the button sends
+it, was heard and the green cube ended in the bin. Measured with a stand-in for Gemma
 (2026-12-16, `tests/test_browser_microphone_device.py`): the same sentence,
 played into a sound device of 48 kHz that Firefox 161 and Chromium 158
 capture, reaches the listener through the button without a break in the

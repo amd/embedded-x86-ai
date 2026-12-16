@@ -3633,3 +3633,15 @@ Amendment, 2026-12-14, after 10:54 (clock printed at 10:54:43, in the step befor
 - **Prevention:** A figure taken from a ledger is reported with the date of its row. When the row is older than the last change to the code it measures, the figure is measured again before it is written into a document as the present state, or the document says its date.
 - **Rule or skill updated:** None. The global rule "Implementation discipline", item 6, already says to copy a row's cells with its date; I did not follow it. No check was built: the test ties each figure to a ledger sentence but cannot tell that the sentence is out of date.
 - **Status:** corrected
+
+## 2026-12-16 — Left a paragraph twice, two sizes for Gemma's model and two outdated launcher sentences in the SO-101 README
+
+- **Agent/tool:** Cursor agent
+- **Task:** The quick start and the table of the six setup targets in `workshops/SO-101_SmolVLA_SAM3/README.md` (commit `6685810`).
+- **Mistake:** The commit added the paragraph "The pins come from ..." a second time under the table, gave Gemma's model as "9 GB" in the table and as "8.5 GB" in the quick start, and left two sentences that say `notebooks/run_notebooks.sh` "registers the kernel" although it runs `make setup` since commit `5ab0585`. A third sentence still sent the reader of the batch runner to `./scripts/setup_voice.sh`.
+- **Evidence:** The review of the README on 2026-12-16 before the pull request: `git show 6685810 -- workshops/SO-101_SmolVLA_SAM3/README.md` adds the second paragraph and the "9 GB" row; `git show 885c4e0:workshops/SO-101_SmolVLA_SAM3/README.md` has the two launcher sentences, which my commits did not touch.
+- **Cause:** I wrote the new sections and did not search the rest of the README for the figures and the names they use. The same cause as in "2026-12-15 — Left the old setup instructions in the notebooks beside the new ones"; the check built then covers the notebooks only.
+- **Correction:** The README has the paragraph once, 8.5 GB in both places, the launcher as it is, and "after `make setup`" for the batch runner.
+- **Prevention:** After an edit to a document, its whole text is searched for every figure and every name the new text uses, as the global prose rules say; for this README a test now does part of that search.
+- **Rule or skill updated:** No rule sentence was added: the global prose rules, section "No contradictions", already say it, and the mistake had happened before. The check was built: `workshops/SO-101_SmolVLA_SAM3/tests/test_setup_targets.py::test_the_readme_says_no_sentence_twice_gives_gemmas_model_one_size_and_the_launcher_as_it_is` fails on the README of commit `bd838dc` (one sentence twice, the sizes 8.5 and 9, two launcher sentences). It does not find a figure other than that size, or an outdated sentence it does not name.
+- **Status:** corrected

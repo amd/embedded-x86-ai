@@ -4671,3 +4671,25 @@ ports 8082 and 8888 were free, and the copy was put back.
 Not measured: the other three ways of error 2 (no relay in the server, the
 kernels not told, the extension not enabled) under the whole-notebook test;
 the first test of the file, on a display, with an error put back.
+
+## 2026-12-16 — The demo notebook from another computer, by hand: the typed command works, the spoken one is not heard
+
+Reported by the user, who ran `notebooks/pick_place_demo.ipynb` in the
+JupyterLab of `notebooks/run_notebooks.sh` with the browser on another
+computer (tree `5f63923`): the live view arrives and a typed command works; a
+spoken command does not. The cause is where the microphone is opened: the
+kernel opens it (`Demo.listen`, `src/so101_smolvla_sam3/demo.py:427`), so it
+is the one of the kernel's machine, and that machine does not hear a person
+at another computer. The live cell had printed "listening to the microphone;
+say a command, or type one into the box" there.
+
+No behaviour was changed. The notebook now says whose microphone it is, in
+section 2 and in the line the live cell prints ("listening to the microphone
+of the machine this kernel runs on; say a command there, or type one into the
+box"), and the README's "Live demo" names the case.
+`tests/test_demo_notebook_text.py` holds both sentences: its new test fails
+on the notebook as it was. The three files that read the notebook without a
+model (`tests/test_demo_notebook_text.py`, `tests/test_setup_targets.py`,
+`tests/test_meters_without_display.py`): 36 scenarios ran, 36 passed, 0
+failed. `tests/test_demo_notebook.py`, with the real models, was not run on
+this change: the user's demo held port 8082.

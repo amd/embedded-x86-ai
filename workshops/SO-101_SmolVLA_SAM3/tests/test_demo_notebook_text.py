@@ -177,3 +177,16 @@ def test_section_2_says_where_the_example_commands_are_printed_and_quotes_one_of
     assert "example commands under the text box and the buttons" in give_a_command
     quoted = re.findall(r'"([^"]+)"', give_a_command)
     assert quoted and all(sentence in EXAMPLE_COMMANDS for sentence in quoted)
+
+
+def test_section_2_and_the_live_cell_say_whose_microphone_listens_and_that_a_browser_elsewhere_types():
+    """2026-12-16: in the browser of another computer the notebook said "say a command", and nothing heard it.
+
+    The kernel opens the microphone (``Demo.listen``), so it is the one of the kernel's machine."""
+    section = next(cell for cell in _markdown() if cell.startswith("## 2. Live Demo"))
+    give_a_command = section.split("**What happens.**")[0]
+    assert "The microphone is the one of the machine this notebook's kernel runs on" in give_a_command
+    assert "if your browser runs on another computer, that machine does not hear you, and you type" in give_a_command
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    live = next("".join(c["source"]) for c in cells if c["cell_type"] == "code" and "stack.listen()" in "".join(c["source"]))
+    assert "listening to the microphone of the machine this kernel runs on; say a command there" in live

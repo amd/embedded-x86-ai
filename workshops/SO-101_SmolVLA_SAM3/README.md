@@ -229,7 +229,11 @@ one port it already shows JupyterLab through. In the notebook page of VS Code
 or Cursor the output asks the kernel's server itself; with the editor
 connected to another machine, the editor has to forward that server's port to
 yours, which was not tried here. The microphone is in every case the one of
-the machine the kernel runs on; without one, commands are typed.
+the machine the kernel runs on; without one, commands are typed. A person at
+another computer is not heard by it and types the commands as well
+(2026-12-16, in the browser of another computer: the typed command worked, the
+spoken one was not heard). The notebook says so in section 2 and in the line
+its live cell prints.
 
 One thing the demo does and the batch runner does not: a command whose 400
 steps end while the cube is still in the gripper goes on until the

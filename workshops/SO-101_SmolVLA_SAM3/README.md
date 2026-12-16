@@ -497,10 +497,11 @@ ROCm's copy. `transformers` imports `sqlite3` through `huggingface_hub`
 and `filelock` 3.32.4, the version the reference's constraints name. The
 SAM 3 worker imports `torch` first
 (`src/so101_smolvla_sam3/sam3_worker.py`) and does not meet the fault; it
-runs in every test with the real SAM 3. `make setup-sam3` asks
-whether the environment is present without importing a package
-(`scripts/setup_sam3_env.sh --present` looks them up in the environment's
-metadata).
+runs in every test with the real SAM 3. `make setup-sam3` finds the
+environment present when its packages load, imported in the worker's order,
+`torch` first (step 3 of `scripts/setup_sam3_ref.sh`; until 2026-12-16 it
+imported `migraphx` first and discarded the error output, so it never found
+the environment present).
 
 The `igpu` voice backend is on another release because it is not a Python package: `scripts/setup_voice.sh` builds llama.cpp's server against the ROCm installed on the system, which on this machine is 10.2.0, and the server is a process of its own. The Python environments do not read a system ROCm. No command here changes the system's ROCm. This machine's integrated GPU is gfx1151. TorchCodec, LeRobot's video decoder, needs the system `ffmpeg` package.
 

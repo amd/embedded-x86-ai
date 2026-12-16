@@ -56,11 +56,12 @@ PY
 fi
 
 echo "== 3 of 4: .venv-sam3"
-# Asked of the script that builds it, which looks its packages up and imports none. Until 2026-12-16 this
-# line imported migraphx, onnxruntime, torch and transformers with the error output discarded; that
-# import ends with a segmentation fault in this environment (setup_sam3_env.sh says why), so the
-# environment was never found present and the script that installs it ran at every run.
-if ./scripts/setup_sam3_env.sh --present; then
+# The environment is present when its packages load. They are imported in the order the SAM 3 worker
+# loads them, torch first (src/so101_smolvla_sam3/sam3_worker.py). Until 2026-12-16 this line imported
+# migraphx before torch, with the error output discarded: in that order the process ends with a
+# segmentation fault (README.md, "Which ROCm release each part runs on"), so the environment was never
+# found present and the script that installs it ran at every run. The error output is shown now.
+if [[ -x .venv-sam3/bin/python ]] && .venv-sam3/bin/python -c 'import torch, migraphx, onnxruntime, transformers'; then
   echo "present: .venv-sam3"
 else
   ./scripts/setup_sam3_env.sh

@@ -15,51 +15,12 @@
 #   <checkout>/docker/rocm101/runtime-constraints.txt   versions of the other packages
 #   <checkout>/requirements.txt                     the reference's package list
 #   README.md, "Environment"                        the ROCm and Torch install command
-#
-#   scripts/setup_sam3_env.sh             builds or completes the environment
-#   scripts/setup_sam3_env.sh --present   installs nothing: ends with status 0 when every package of the
-#                                         list below is installed in .venv-sam3, otherwise names the first
-#                                         one that is not and ends with status 1
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 workshop="$PWD"
 # shellcheck source=scripts/sam3_reference_settings.sh
 source "$workshop/scripts/sam3_reference_settings.sh"
-
-# The packages this script installs that the reference runs on, by the names of their metadata.
-packages=(
-  rocm torch amd-torch-device-gfx1151 amd-torch-device-gfx115x torchvision triton
-  migraphx migraphx-libs onnxruntime onnxruntime-ep-migraphx
-  numpy transformers opencv-python onnx
-)
-
-# Prints name==version for each of them and stops at the first that is not installed. The packages are
-# looked up in the environment's metadata and not imported: an import loads their libraries, and in this
-# environment Python's sqlite3 module, which transformers imports through filelock, ends the process with
-# a segmentation fault when migraphx was imported before torch (README.md, "Which ROCm release each part
-# runs on").
-installed_versions() {
-  .venv-sam3/bin/python - "${packages[@]}" <<'PY'
-import importlib.metadata as metadata
-import sys
-
-for name in sys.argv[1:]:
-    try:
-        print(f"{name}=={metadata.version(name)}")
-    except metadata.PackageNotFoundError:
-        sys.exit(f"not installed in .venv-sam3: {name}")
-PY
-}
-
-if [[ "${1:-}" == "--present" ]]; then
-  if [[ ! -x .venv-sam3/bin/python ]]; then
-    echo "no .venv-sam3 in $workshop" >&2
-    exit 1
-  fi
-  installed_versions >/dev/null || exit 1
-  exit 0
-fi
 
 checkout="$(sam3_setting checkout)"
 commit="$(sam3_setting commit)"
@@ -136,5 +97,15 @@ uv pip install --system-certs --python "$python" --only-binary :all: \
   -r "$checkout/requirements.txt"
 
 echo "== installed versions"
-installed_versions
+"$python" - <<'PY'
+import importlib.metadata as m
+
+for name in (
+    "rocm", "torch", "amd-torch-device-gfx1151", "amd-torch-device-gfx115x",
+    "torchvision", "triton", "migraphx", "migraphx-libs",
+    "onnxruntime", "onnxruntime-ep-migraphx",
+    "numpy", "transformers", "opencv-python", "onnx",
+):
+    print(f"{name}=={m.version(name)}")
+PY
 echo "setup_sam3_env: done"

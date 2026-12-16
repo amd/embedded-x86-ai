@@ -1,15 +1,16 @@
-"""The launcher of the fast SAM 3 reference, scripts/run_sam3_reference.sh, and the question whether
-its environment .venv-sam3 is present, scripts/setup_sam3_env.sh --present.
+"""The launcher of the fast SAM 3 reference, scripts/run_sam3_reference.sh, and the check of
+``make setup-sam3`` (scripts/setup_sam3_ref.sh) whether its environment .venv-sam3 is present.
 
 The launcher runs Python of .venv-sam3 inside the reference's checkout with the environment
 the reference's container launcher gives its commands. These tests run the real
 launcher; none of them uses the graphics processor.
 
-The question is asked by ``make setup-sam3`` (scripts/setup_sam3_ref.sh) at every run. Until 2026-12-16
-that script answered it by importing four of the environment's packages, which ended with a segmentation
-fault on the machine it was written on: the environment was never found present, the script that
-installs it ran at every ``make setup`` (and found every package installed), and nothing ran the setup
-on a set-up machine to see which way it went. The last tests here do.
+The check imports the environment's packages. Until 2026-12-16 it imported ``migraphx`` before
+``torch``, which ends with a segmentation fault in that environment (README.md, "Which ROCm release
+each part runs on"), with the error output discarded: the environment was never found present, the
+script that installs it ran at every ``make setup``, and nothing ran the setup on a set-up machine to
+see which way it went. The check now imports in the order the SAM 3 worker does, ``torch`` first.
+The last tests here hold that order and run the setup on a set-up machine.
 """
 
 from __future__ import annotations
@@ -17,9 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
@@ -159,75 +158,29 @@ def test_a_checkout_at_another_commit_is_refused(tmp_path):
     assert f"is not at commit {other}" in result.stderr
 
 
-ENVIRONMENT = WORKSHOP / "scripts" / "setup_sam3_env.sh"
 SETUP = WORKSHOP / "scripts" / "setup_sam3_ref.sh"
-# The packages the environment's script looks up: its own list.
-PACKAGES = re.search(r"^packages=\((.*?)^\)", ENVIRONMENT.read_text(encoding="utf-8"), re.DOTALL | re.MULTILINE).group(1).split()
+WORKER = WORKSHOP / "src" / "so101_smolvla_sam3" / "sam3_worker.py"
+# The check of step 3: the packages it imports, in its order.
+CHECK = re.search(r"\.venv-sam3/bin/python -c '(import [\w, ]+)'", SETUP.read_text(encoding="utf-8")).group(1)
 
 
-def _empty_environment(tmp_path: Path) -> tuple[Path, Path]:
-    """A copy of the environment's script in a folder of its own whose .venv-sam3 is a new Python
-    environment without a package: the script and that environment's folder of packages."""
-    workshop = tmp_path / "workshop"
-    (workshop / "scripts").mkdir(parents=True)
-    for name in ("setup_sam3_env.sh", "sam3_reference_settings.sh"):
-        shutil.copy2(WORKSHOP / "scripts" / name, workshop / "scripts" / name)
-    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(workshop / ".venv-sam3")], check=True, timeout=120)
-    (packages,) = (workshop / ".venv-sam3" / "lib").glob("python*/site-packages")
-    return workshop / "scripts" / "setup_sam3_env.sh", packages
-
-
-def _installed(packages: Path, name: str) -> None:
-    """The metadata of a package ``name``, as an installer leaves it, without one file of the package."""
-    folder = packages / f"{name.replace('-', '_')}-1.0.dist-info"
-    folder.mkdir()
-    (folder / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", encoding="utf-8")
-
-
-def _present(script: Path) -> subprocess.CompletedProcess:
-    return subprocess.run([str(script), "--present"], capture_output=True, text=True, timeout=120)
-
-
-def test_the_environment_script_lists_the_packages_the_old_check_imported():
-    assert len(PACKAGES) == 14 and {"migraphx", "onnxruntime", "torch", "transformers"} <= set(PACKAGES)
-
-
-def test_present_names_the_first_package_that_is_not_installed_and_installs_nothing(tmp_path):
-    script, packages = _empty_environment(tmp_path)
-    before = sorted(path.name for path in packages.iterdir())
-    result = _present(script)
-    assert result.returncode == 1 and result.stdout == ""
-    assert result.stderr.strip() == f"not installed in .venv-sam3: {PACKAGES[0]}"
-
-    for name in PACKAGES[:-1]:
-        _installed(packages, name)
-    result = _present(script)
-    assert result.returncode == 1 and result.stderr.strip() == f"not installed in .venv-sam3: {PACKAGES[-1]}"
-    assert sorted(path.name for path in packages.iterdir() if not path.name.endswith(".dist-info")) == before
-
-
-def test_present_looks_the_packages_up_and_imports_none(tmp_path):
-    """Every package has its metadata and not one file to import: an import would fail. (In the real
-    environment the import of the four packages the old check named ends the process.)"""
-    script, packages = _empty_environment(tmp_path)
-    for name in PACKAGES:
-        _installed(packages, name)
-    result = _present(script)
-    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-
-
-def test_without_an_environment_present_says_so(tmp_path):
-    script, _ = _empty_environment(tmp_path)
-    shutil.rmtree(script.parents[1] / ".venv-sam3")
-    result = _present(script)
-    assert result.returncode == 1 and result.stdout == ""
-    assert result.stderr.strip() == f"no .venv-sam3 in {script.parents[1]}"
+def test_the_setups_check_imports_the_packages_in_the_order_the_sam3_worker_does_torch_first():
+    names = [name.strip() for name in CHECK.removeprefix("import ").split(",")]
+    assert names[0] == "torch" and sorted(names) == ["migraphx", "onnxruntime", "torch", "transformers"]
+    # The worker's process imports nothing of the environment before torch.
+    serve = WORKER.read_text(encoding="utf-8").split("def serve(")[1]
+    assert re.search(r"^ +(?:import|from) (\w+)", serve, re.MULTILINE).group(1) == "torch"
+    # The check's failure is not hidden: its error output is not discarded.
+    line = next(line for line in SETUP.read_text(encoding="utf-8").splitlines() if CHECK in line)
+    assert "/dev/null" not in line
 
 
 @needs_reference
-def test_this_machines_environment_is_found_present():
-    result = _present(ENVIRONMENT)
-    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+def test_this_machines_environment_loads_in_that_order():
+    """The check's own command in this machine's .venv-sam3 (about 2.5 s; the graphics processor is not used)."""
+    result = subprocess.run([str(WORKSHOP / ".venv-sam3" / "bin" / "python"), "-c", CHECK],
+                            capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, result.stderr
 
 
 @needs_reference
@@ -254,4 +207,4 @@ def test_on_a_set_up_machine_setup_sam3_leaves_the_environment_as_it_is():
     ]
     assert lines[lines.index("== 3 of 4: .venv-sam3") + 1] == "present: .venv-sam3"
     assert lines[-1] == "setup_sam3_ref: done"
-
+    assert result.stderr == ""  # the check's imports wrote no error

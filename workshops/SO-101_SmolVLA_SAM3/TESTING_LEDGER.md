@@ -5035,3 +5035,45 @@ import the answer is yes.
 **Not measured.** Whether the same order of imports faults on another
 machine or with ROCm from system packages, as in the reference's container.
 
+
+<a id="t-2026-12-16-sam3-environment-check-amended"></a>
+## 2026-12-16 — Amendment of "`make setup-sam3` never found `.venv-sam3` present": the check imports the packages again, in the SAM 3 worker's order
+
+This amends the paragraphs **Changed** and **Tests** of the entry before.
+Its findings, its cause and its tables of exit statuses stand.
+
+**Why.** `scripts/setup_sam3_env.sh --present` answered from the
+environment's package metadata. That calls an environment present whose
+packages are installed and do not load, which is the one thing the check is
+there to find. The cause the entry found is the order of two imports, so the
+change is that order and nothing else.
+
+**Changed.** `scripts/setup_sam3_env.sh` is as it was before `c716b66`:
+it has no `--present`. Step 3 of `scripts/setup_sam3_ref.sh` runs
+`.venv-sam3/bin/python -c 'import torch, migraphx, onnxruntime,
+transformers'`: the four packages of the old check, `torch` first, as the
+SAM 3 worker imports them (`src/so101_smolvla_sam3/sam3_worker.py:60`). Its
+error output is no longer sent to `/dev/null`: an import that fails says why
+in the setup's output.
+
+**Measured** on the set-up machine, one run each at 19:13, wall-clock time:
+the import command ended with status 0 after 1.60 s, and
+`./scripts/setup_sam3_ref.sh` printed `present: .venv-sam3` and ended with
+status 0 after 1.73 s (0.14 s with `--present`, 2.73 s with the old order,
+which then went on to install).
+
+**Tests** (`tests/test_sam3_reference_env.py`, 8 scenarios, 11 before: the
+5 tests of `--present` and of its package list are gone with it, 2 are new
+for the order of the imports, and the test that runs the real script also
+reads its error output), run with `tests/test_setup_targets.py` (23):
+
+| Run | Scenarios | Passed | Failed |
+|---|---|---|---|
+| both files, with the change | 31 | 31 | 0 |
+| `test_sam3_reference_env.py`, the old order put back into `setup_sam3_ref.sh` | 8 | 5 | 3 |
+
+The three that fail with the old order: the script's check has to name
+`torch` first; this machine's `.venv-sam3` has to load in that order with
+status 0 (skipped where SAM 3 is not set up); and the real
+`scripts/setup_sam3_ref.sh` has to leave the set-up environment as it is and
+write nothing to its error output.

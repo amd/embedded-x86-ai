@@ -89,6 +89,16 @@ EXAMPLE_COMMANDS = tuple(
 )
 
 
+# What the output shows in the picture's place when the picture does not arrive. Until 2026-12-16 it said
+# "The picture is not being served: run the live cell again", also where the picture was served and the
+# browser, on another computer, could not reach it: running the cell again does not help there.
+NO_PICTURE = (
+    "The picture does not reach this page. Run the live cell again. If your browser runs on another computer "
+    "than the notebook's kernel, stop JupyterLab and start it again with notebooks/run_notebooks.sh, "
+    "which passes the picture on."
+)
+
+
 class DemoView:
     def __init__(self, session: DemoSession, *, fps: float = 10.0, next_seed=None) -> None:
         self.session = session
@@ -124,7 +134,7 @@ class DemoView:
         return (
             '<div style="font-family:sans-serif">'
             f'<img {source} width="{FRAME_SHAPE[1]}" style="max-width:100%;display:block" '
-            'alt="The picture is not being served: run the live cell again.">'
+            f'alt="{NO_PICTURE}">'
             '<div style="margin-top:6px">'
             f'<input type="text" placeholder="type a command, then Enter" style="width:420px;{_BOX}" onkeydown="{typed}"> '
             f'<button style="{_BUTTON}" onclick="{_asks(page, "new_layout")}">new layout</button> '

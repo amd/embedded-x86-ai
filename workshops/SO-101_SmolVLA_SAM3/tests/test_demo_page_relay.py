@@ -14,6 +14,7 @@ on its text here, and was run once in Chromium (TESTING_LEDGER.md, 2026-12-16).
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import http.cookiejar
 import json
@@ -30,7 +31,7 @@ import pytest
 import websocket
 
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ENV, RELAY_ROUTE, DemoPage
-from so101_smolvla_sam3.demo_view import _PIXEL, DemoView, StopControl
+from so101_smolvla_sam3.demo_view import _PIXEL, NO_PICTURE, DemoView, StopControl
 from so101_smolvla_sam3.notebook_server import LISTENING
 from test_demo import _session
 from test_notebooks_launcher import KERNEL, LAUNCHER, _environment
@@ -55,8 +56,8 @@ class Server:
         """The address of ``rest`` on the page, on this server."""
         return self.relay(page.port, page.token, rest)
 
-    def get(self, url: str):
-        return self.browser.open(url, timeout=30)
+    def get(self, url: str, timeout: float = 30):
+        return self.browser.open(url, timeout=timeout)
 
     def status(self, url: str) -> int:
         try:
@@ -74,13 +75,66 @@ class Server:
         return json.loads(answer) if answer else None
 
 
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
+class Kernel:
+    """A kernel the server started, and code run in it the way JupyterLab runs a cell: over the server's port.
+    With ``notebook`` it is that notebook's kernel, started where the notebook lies, as JupyterLab starts it."""
+
+    def __init__(self, server: Server, notebook: str | None = None, timeout_s: float = 120) -> None:
+        self.server, self.session = server, None
+        if notebook is None:
+            self.id = server.api("POST", "/api/kernels", {"name": KERNEL})["id"]
+        else:
+            self.session = server.api("POST", "/api/sessions", {
+                "path": notebook, "type": "notebook", "name": "", "kernel": {"name": KERNEL}})
+            self.id = self.session["kernel"]["id"]
+        self.channels = websocket.create_connection(
+            f"ws://127.0.0.1:{server.port}/api/kernels/{self.id}/channels?token={server.token}", timeout=timeout_s)
+
+    def run(self, code: str) -> dict:
+        """Run ``code``; what it printed, what it wrote to standard error, the HTML it showed, and its error's
+        traceback (None without an error)."""
+        request = uuid.uuid4().hex
+        self.channels.send(json.dumps({
+            "channel": "shell", "parent_header": {}, "metadata": {},
+            "header": {"msg_id": request, "msg_type": "execute_request", "username": "test", "session": uuid.uuid4().hex,
+                       "version": "5.3"},
+            "content": {"code": code, "silent": False, "store_history": False, "user_expressions": {},
+                        "allow_stdin": False, "stop_on_error": True},
+        }))
+        ran = {"printed": "", "stderr": "", "html": "", "error": None}
+        while True:  # ends on the kernel's own "idle" for this request; each read has the connection's limit
+            message = json.loads(self.channels.recv())
+            if message.get("parent_header", {}).get("msg_id") != request:
+                continue
+            kind, content = message["msg_type"], message["content"]
+            if kind == "stream":
+                ran["printed" if content["name"] == "stdout" else "stderr"] += content["text"]
+            elif kind == "display_data":
+                ran["html"] += content["data"].get("text/html", "")
+            elif kind == "error":
+                ran["error"] = "\n".join(content["traceback"])
+            elif kind == "status" and content["execution_state"] == "idle":
+                return ran
+
+    def close(self) -> None:
+        self.channels.close()
+        if self.session is None:
+            self.server.api("DELETE", f"/api/kernels/{self.id}")
+        else:
+            self.server.api("DELETE", f"/api/sessions/{self.session['id']}")
+
+
+@contextlib.contextmanager
+def jupyterlab(directory, without: tuple = ()):
+    """The launcher's JupyterLab on a free port, with Jupyter's data and settings in ``directory`` and
+    without the variables ``without`` in its environment (and so in its kernels')."""
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    process = subprocess.Popen([str(LAUNCHER), "--no-browser", "--port", str(port)],
-                               env=_environment(tmp_path_factory.mktemp("jupyter")),
+    env = _environment(directory)
+    for name in without:
+        env.pop(name, None)
+    process = subprocess.Popen([str(LAUNCHER), "--no-browser", "--port", str(port)], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     # As in test_notebooks_launcher: the address line and then the extension's line that the server listens
     # are awaited on the server's own output; after 60 s without them the server is ended and the test fails.
@@ -102,6 +156,12 @@ def server(tmp_path_factory):
         limit.cancel()
         process.terminate()
         process.wait(timeout=30)
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    with jupyterlab(tmp_path_factory.mktemp("jupyter")) as server:
+        yield server
 
 
 @pytest.fixture
@@ -202,43 +262,21 @@ def test_when_the_browser_goes_the_server_ends_its_connection_to_the_page(server
 
 
 def test_a_kernel_of_the_server_knows_the_relay_and_its_pages_picture_arrives_through_it(server):
-    """The whole way of 2026-12-16: a kernel the server started makes a page, as the live cell does, and the
-    picture is asked on the server's port."""
-    kernel = server.api("POST", "/api/kernels", {"name": KERNEL})
+    """A kernel the server started makes a page, as the live cell does, and the picture is asked on the
+    server's port."""
+    kernel = Kernel(server)
     try:
-        channels = websocket.create_connection(
-            f"ws://127.0.0.1:{server.port}/api/kernels/{kernel['id']}/channels?token={server.token}", timeout=120)
-        request = uuid.uuid4().hex
-        code = ("from so101_smolvla_sam3.demo_page import DemoPage\n"
-                "page = DemoPage()\n"
-                "page.show(b'\\xff\\xd8 the picture of the kernel')\n"
-                "print('RELAYED ' + str(page.relayed))\n")
-        channels.send(json.dumps({
-            "channel": "shell", "parent_header": {}, "metadata": {},
-            "header": {"msg_id": request, "msg_type": "execute_request", "username": "test", "session": uuid.uuid4().hex,
-                       "version": "5.3"},
-            "content": {"code": code, "silent": False, "store_history": False, "user_expressions": {},
-                        "allow_stdin": False, "stop_on_error": True},
-        }))
-        printed, messages = "", []
-        while True:  # ends on the kernel's own "idle" for this request; each read has the connection's limit
-            message = json.loads(channels.recv())
-            if message.get("parent_header", {}).get("msg_id") != request:
-                continue
-            messages.append(message["msg_type"])
-            if message["msg_type"] == "stream":
-                printed += message["content"]["text"]
-            if message["msg_type"] == "error":
-                raise AssertionError("\n".join(message["content"]["traceback"]))
-            if message["msg_type"] == "status" and message["content"]["execution_state"] == "idle":
-                break
-        channels.close()
-        relayed = re.search(r"^RELAYED (%s/\d+/[\w-]+)$" % RELAY_ROUTE, printed, flags=re.MULTILINE)
-        assert relayed, (printed, messages)
+        ran = kernel.run("from so101_smolvla_sam3.demo_page import DemoPage\n"
+                         "page = DemoPage()\n"
+                         "page.show(b'\\xff\\xd8 the picture of the kernel')\n"
+                         "print('RELAYED ' + str(page.relayed))\n")
+        assert ran["error"] is None, ran["error"]
+        relayed = re.search(r"^RELAYED (%s/\d+/[\w-]+)$" % RELAY_ROUTE, ran["printed"], flags=re.MULTILINE)
+        assert relayed, ran
         with server.get(f"{server.base}/{relayed.group(1)}/picture") as stream:
             assert _next_frame(stream) == b"\xff\xd8 the picture of the kernel"
     finally:
-        server.api("DELETE", f"/api/kernels/{kernel['id']}")
+        kernel.close()
 
 
 def test_jupyterlabs_page_carries_the_element_and_the_base_address_the_outputs_script_reads(server):
@@ -260,6 +298,8 @@ def test_without_a_relay_the_page_has_none_and_the_output_names_the_pages_own_ad
         shown = view.html() + StopControl(view, lambda: [])._asks
         assert f'<img src="{view.page.base}/picture"' in shown
         assert "jupyter-config-data" not in shown and RELAY_ROUTE not in shown and "onload" not in shown
+        # Where the picture does not arrive, the output says what helps in the case of 2026-12-16 too.
+        assert f'alt="{NO_PICTURE}"' in shown and "notebooks/run_notebooks.sh" in NO_PICTURE and '"' not in NO_PICTURE
     finally:
         view.close()
         session.close()
@@ -277,6 +317,7 @@ def test_with_a_relay_the_outputs_script_chooses_the_servers_address_in_jupyterl
         shown = view.html()
         # The picture: one pixel first, whose loading sets the chosen address once.
         assert f'<img src="{_PIXEL}" onload="this.onload=null;this.src={chosen}+\'/picture\'"' in shown
+        assert f'alt="{NO_PICTURE}"' in shown
         # The text box and the two buttons, and the stop cell's button, ask the chosen address.
         assert f"new Image().src={chosen}+'/do?action=command&text='+encodeURIComponent(this.value)" in shown
         for action in ("new_layout", "stop"):

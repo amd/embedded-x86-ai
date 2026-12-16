@@ -228,6 +228,41 @@ def test_the_quick_start_of_the_readme_names_only_targets_that_exist():
         assert _make_n(target).strip(), target
 
 
+def _readme_twice_sizes_and_old_launcher_words(readme: str):
+    """Three things an edit of the README's setup text can leave behind: a sentence that stands twice,
+    two sizes for Gemma's model, and the launcher described as it was before it ran `make setup`."""
+    prose = re.sub(r"```.*?```", "", readme, flags=re.DOTALL)
+    sentences = [
+        " ".join(sentence.split())
+        for paragraph in re.split(r"\n\s*\n", prose)
+        if not paragraph.lstrip().startswith("<")  # the compute placement table is HTML: its cells repeat
+        for sentence in re.split(r"(?<=[.!?:])\s+", paragraph)
+    ]
+    seen, twice = set(), []
+    for sentence in sentences:
+        if len(sentence) >= 60 and sentence in seen:
+            twice.append(sentence)
+        seen.add(sentence)
+    sizes = set(re.findall(r"Gemma 4(?:'s)? model(?: in `[^`]+`)?,? \(?(\d+(?:\.\d+)?) GB", prose))
+    old_launcher = re.findall(r"run_notebooks\.sh` registers (?:the|its) kernel", prose)
+    return twice, sizes, old_launcher
+
+
+def test_the_readme_says_no_sentence_twice_gives_gemmas_model_one_size_and_the_launcher_as_it_is():
+    """2026-12-16: the commit that added the quick start left a paragraph on the pins twice, "9 GB" beside
+    "8.5 GB" for Gemma's model, and two sentences in which the launcher only registered the kernel."""
+    twice, sizes, old_launcher = _readme_twice_sizes_and_old_launcher_words((WORKSHOP / "README.md").read_text(encoding="utf-8"))
+    assert twice == [] and len(sizes) == 1 and old_launcher == []
+
+    # The check finds each of the three in a text that has it.
+    pins = "The pins come from the ROCm 10.1.0 pip install and the PyTorch for ROCm 10.1.0 page for gfx1151."
+    wrong = (f"### A heading\n\n{pins} The constraint file keeps them.\n\n{pins} `make setup` keeps its status.\n\n"
+             "Gemma 4's model 8.5 GB. | its Gemma 4 model in `~/.config/flm/models` (9 GB; more |\n\n"
+             "`notebooks/run_notebooks.sh` registers its kernel and starts JupyterLab there.\n")
+    twice, sizes, old_launcher = _readme_twice_sizes_and_old_launcher_words(wrong)
+    assert twice == [pins] and sizes == {"8.5", "9"} and len(old_launcher) == 1
+
+
 def test_motion_model_missing_from_the_cache_names_make_setup_motion(monkeypatch, tmp_path):
     import huggingface_hub
 

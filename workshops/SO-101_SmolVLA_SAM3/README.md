@@ -5,7 +5,8 @@ fine-tuned in the upstream SAPIEN training environment.
 
 ## Quick start
 
-On Ubuntu 24.04 with an AMD Ryzen AI Max+ (the integrated graphics `gfx1151` and the NPU) and the NPU driver:
+On Ubuntu 24.04 with an AMD Ryzen AI Max+ (the integrated graphics `gfx1151` and the NPU), the NPU driver and
+[`uv`](https://docs.astral.sh/uv/):
 
 ```bash
 cd workshops/SO-101_SmolVLA_SAM3
@@ -15,8 +16,13 @@ make notebooks     # the notebooks in JupyterLab (runs make setup first)
 make test          # the automated tests
 ```
 
+SAM 3's weights are gated: `make setup` stops at its SAM 3 step and says so until your Hugging Face account has
+accepted Meta's SAM License at [huggingface.co/facebook/sam3](https://huggingface.co/facebook/sam3) and is signed in
+(`hf auth login`); run `make setup` again then.
+
 `make setup` builds SAM 3's model once on the integrated graphics and needs about 36 GB of disk (measured on
-2026-12-15: the three Python environments 15 GB, Gemma 4's model 8.5 GB, SAM 3's weights and compiled model 10 GB,
+2026-12-15,
+[the ledger](TESTING_LEDGER.md#t-2026-12-15-setup-and-suite-on-a-second-machine): the three Python environments 15 GB, Gemma 4's model 8.5 GB, SAM 3's weights and compiled model 10 GB,
 SmolVLA's checkpoint and its language model 3 GB). It refuses to start a first setup with less than 45 GB free. On that
 day the run that set up SAM 3 took 25 minutes, with the Python environment, Gemma's model and the SAPIEN twin already
 in place; a whole first run was not timed. A run with everything in place takes about 25 seconds. `make check` says in
@@ -157,10 +163,8 @@ test voice was the espeak-ng synthesiser; with it 34 of the 37 were right on
 both backends, and that question was read as a pick of the red cube
 ([the ledger](TESTING_LEDGER.md#t-2026-11-27-plain-words-and-continuous-listening)).
 
-To run it (the SAPIEN twin and the SAM 3 environment set up; with
-`--sentences`, also the voice path, `./scripts/setup_voice.sh` in the
-Environment section; the Gemma server is started on port 8083 and stopped by
-the run):
+To run it (after `make setup`; with `--sentences` the Gemma server is started
+on port 8083 and stopped by the run):
 
 ```bash
 # the cubes commanded as colours, no Gemma: the run of the video above
@@ -190,9 +194,11 @@ what Gemma heard, its call and the cube chosen.
 microphone: say which cube goes next and watch the six pictures of the feeds
 video live, with a voice meter, the transcript of what Gemma heard and called,
 the command's progress and the gripper's jaw opening, beside the utilization
-and power window. The pick-and-place loop is the one the test runs
+and power window. Under the text box and the buttons the live view prints
+three example commands, one per cube (`EXAMPLE_COMMANDS` in
+`src/so101_smolvla_sam3/demo_view.py`). The pick-and-place loop is the one the test runs
 (`src/so101_smolvla_sam3/pick_place.py`); the notebook, the batch runner and the
-tests share it. `notebooks/run_notebooks.sh` registers the kernel and opens
+tests share it. `notebooks/run_notebooks.sh` runs `make setup` and opens
 JupyterLab; `tests/test_demo_notebook.py` runs the notebook against the real
 Gemma, SAM 3 and SAPIEN.
 
@@ -435,17 +441,16 @@ The pins come from the [ROCm 10.1.0 pip install](https://rocm.docs.amd.com/en/do
 | Target | What it does |
 |---|---|
 | `make setup-env` | `scripts/setup_env.sh`: `.venv` with the ROCm 10.1.0 packages and Torch for gfx1151 (from AMD's index; `--prerelease=allow`, because the torchvision pin 0.29.0a0 and its device package are pre-releases), LeRobot held to `constraints.txt` (without the pins uv takes the PyPI Torch with NVIDIA's CUDA stack), Qt 6 for the utilization table, the packages of `pyproject.toml` (MuJoCo, PyYAML, the voice and notebook packages, pytest), and a check that Torch sees the graphics. |
-| `make setup-voice` | `scripts/setup_voice.sh`, for the backend of `configs/models.toml`. `npu` (the default): FastFlowLM 1.0.10 or later, which `make install-flm` installs, and its Gemma 4 model in `~/.config/flm/models` (9 GB; `FLM_MODEL_PATH` moves the base folder `~/.config/flm`). `igpu`: llama.cpp built with HIP under `third_party/` against the system ROCm 10.2.0 for this machine's graphics, and the two Gemma files in the Hugging Face cache. No model is stored in the workshop. `--check` only says what is missing; `--backend igpu\|npu` sets up the other one. |
+| `make setup-voice` | `scripts/setup_voice.sh`, for the backend of `configs/models.toml`. `npu` (the default): FastFlowLM 1.0.10 or later, which `make install-flm` installs, and its Gemma 4 model in `~/.config/flm/models` (8.5 GB; `FLM_MODEL_PATH` moves the base folder `~/.config/flm`). `igpu`: llama.cpp built with HIP under `third_party/` against the system ROCm 10.2.0 for this machine's graphics, and the two Gemma files in the Hugging Face cache. No model is stored in the workshop. `--check` only says what is missing; `--backend igpu\|npu` sets up the other one. |
 | `make setup-sapien` | `scripts/setup_sapien_env.sh`: the SAPIEN twin's source in `third_party/` and `.venv-sapien`. |
 | `make setup-motion` | `scripts/setup_motion.sh`: the SmolVLA checkpoint of `configs/models.toml` (`[motion]`, 1 GB) and the language model its config names (`HuggingFaceTB/SmolVLM2-500M-Video-Instruct`) in the Hugging Face cache. |
 | `make setup-sam3` | `scripts/setup_sam3_ref.sh`: the SAM 3 reference at the commit of `configs/models.toml`, its weights (`facebook/sam3` is gated: accept Meta's SAM License at huggingface.co/facebook/sam3 and sign in with `hf auth login`), `.venv-sam3` (`scripts/setup_sam3_env.sh`), and the model compiled once for this machine's graphics at 504 pixels, which needs the performance power profile (it sets it with `powerprofilesctl`). |
 | `make setup-kernel` | The notebooks' kernel, "SO-101 SmolVLA notebooks": a file under `~/.local/share/jupyter/kernels` that names this `.venv` and `src/`. It stays through restarts of the machine and a rebuilt `.venv`. |
 
-The pins come from the [ROCm 10.1.0 pip install](https://rocm.docs.amd.com/en/docs-10.1.0/install/rocm.html) and the [PyTorch for ROCm 10.1.0](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html?rocm-ver=10.1.0) page for gfx1151. `make setup` keeps its status in `.setup/status.json` (which step it is at) and its log in `.setup/setup.log`; the notebooks read the status, and only one setup runs at a time.
-
+`make setup` keeps its status in `.setup/status.json` (which step it is at) and its log in `.setup/setup.log`; the notebooks read the status, and only one setup runs at a time.
 
 The voice notebook, `notebooks/voice_control_test.ipynb`, runs in this same
-environment; `notebooks/run_notebooks.sh` registers its kernel and starts
+environment; `notebooks/run_notebooks.sh` runs `make setup` and starts
 JupyterLab there.
 
 `constraints.txt` is in git with the pins of Torch, torchvision, torchaudio, numpy and triton; `make setup-env` reads them.
@@ -502,6 +507,15 @@ failure is a known defect that its test keeps on record: the bin tasks of
 the SAPIEN twin place the cube where the resting hand is on 12 of 200 seeds
 with the 40 mm cube and on 3 of 200 with the 20 mm cube
 (`tests/test_sapien_env_integration.py`).
+
+On a second machine with the same processor, where the workshop was set up
+on 2026-12-15 with `make setup`
+([the ledger](TESTING_LEDGER.md#t-2026-12-15-setup-and-suite-on-a-second-machine)):
+543 tests, 521 passed, 21 skipped, 1 expected failure (the same), none
+failed, in 886 s. Skipped there: 11 tests of the `igpu` voice backend, whose
+`llama-server` `make setup` does not build while `backend = "npu"`, and 10
+tests of the utilization table, which need that machine's thresholds in
+`tests/utilization_machines.py`.
 
 The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
 

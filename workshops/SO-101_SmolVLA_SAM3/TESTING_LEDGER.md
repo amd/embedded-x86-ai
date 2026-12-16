@@ -4487,3 +4487,38 @@ above) are higher: about 0.8 s standing and 2.2 s moving per 50 steps, which
 is about 24 s for the 8 plans of a pick, and 0.27 s per camera inside SAM 3.
 What changed between the two dates was not looked for. The demo notebook's
 section "Timing" states the figures of `live-picks-232349`.
+
+<a id="t-2026-12-15-setup-and-suite-on-a-second-machine"></a>
+## 2026-12-15 — Setup and the whole suite on a second machine: `make setup`, then 521 of 521 passed, with 21 skipped and 1 expected failure
+
+The machine is not the one the entries above were measured on: host name
+`GlacierPeak-HP-Z2-Mini-G1a`, AMD Ryzen AI Max+ PRO 395 (integrated graphics
+`gfx1151`, NPU at `/dev/accel/accel0`), 31 GB of memory, Ubuntu 24.04.4,
+kernel 7.0.0-43, FastFlowLM 1.0.13. The shell the jobs ran in has no desktop
+display (`DISPLAY` unset). The locked-memory limit was 3982 MiB, not
+unlimited (the warning of `make check`), because nobody had logged out and in
+after `make install-flm`. Every job is a tmux session whose log and exit
+status are in `/tmp/so101-venv-run/`; the clock is that machine's wall clock.
+
+| Job | Clock, exit | Command | Result |
+|---|---|---|---|
+| `so101-make-setup-211241` | 21:12:41 to 21:38:04, exit 0 | `make setup`, as it was then: five steps, without `setup-motion` | `.venv`, Gemma's model and the SAPIEN twin were in place from earlier that evening and were skipped. Step 4, SAM 3, ran its four parts: the reference at its commit, the model weights, `.venv-sam3`, and the model compiled at 504 pixels. The whole run took 25 minutes of wall-clock time. A whole first setup, from nothing, was not timed. |
+| `so101-suite-213815` | 21:38:15 to 21:51:48, exit 2 | `make test` (`env DISPLAY=:0 ... pytest tests`) | **511 scenarios ran, 509 passed, 2 failed**; beside them 21 skipped and 1 expected failure (533 collected); 811.61 s. Failed: `tests/test_demo_notebook.py::test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_stops_everything` and `tests/test_voice_notebook.py::test_notebook_runs_every_typed_sentence_gives_its_call_and_the_table_grows`. The two causes: no display `:0` to reach, and SmolVLA's checkpoint not in the Hugging Face cache. Changed after it: `make test` runs on a virtual display (`xvfb-run`) when the shell has none; the new step `make setup-motion` fetches the checkpoint and its language model. |
+| `so101-suite-224704` | 22:47:04 to 23:02:58, exit 2 | `make test` (on a virtual display from `xvfb-run`) | **516 scenarios ran, 515 passed, 1 failed**; beside them 21 skipped and 1 expected failure (538 collected); 951.13 s. Failed: the same test of `tests/test_demo_notebook.py`, which asks that the notebook's run writes nothing to standard error. It held three lines: tqdm's "IProgress not found", "vulkan: No DRI3 support detected" from the SAPIEN worker on the virtual display, and "Can't initialize NVML" from the Torch of `.venv-sapien`. Changed after it: `ipywidgets` among the notebook packages, the SAPIEN worker is started without `DISPLAY` and `WAYLAND_DISPLAY`, and the worker ignores that one warning. |
+| `so101-suite-232742` | 23:27:42 to 23:42:29, exit 0 | `make test` (on a virtual display from `xvfb-run`); `make check` before it: "ready: the voice path, SAM 3, the SAPIEN twin and SmolVLA are in place" | **521 scenarios ran, 521 passed, 0 failed**; beside them 21 skipped and 1 expected failure (543 collected); 885.95 s. Skipped: 11 tests of the `igpu` voice backend ("no llama-server": `make setup` does not build it while `backend = "npu"`), 10 tests of the utilization table ("this machine is not in tests/utilization_machines.py"). The expected failure is `test_real_sapien_bin_task_does_not_place_the_cube_into_the_resting_hand`. |
+
+A fourth job, `so101-suite-223354`, was ended by hand before it finished,
+because its setup had failed (the disk of the Hugging Face cache was full);
+its counts are no result.
+
+Disk after the setup, read with `du` and from the files' sizes: `.venv`
+7.6 GB, `.venv-sapien` 6.3 GB, `.venv-sam3` 1.0 GB; Gemma's model in
+`~/.config/flm/models` 8.5 GB; SAM 3's weights 3.44 GB and its compiled model
+6.6 GB; SmolVLA's checkpoint 0.91 GB and its language model 2.03 GB. The sum
+is 36.4 GB. A `make setup` with everything in place took about 25 seconds.
+
+Not measured: a setup from nothing in one run; the suite on a desktop's
+display; the `igpu` voice backend and the utilization table's tests on this
+machine; the suite on the tree as it is committed (the last run above is of
+the tree before the commits `ef023ff`, `30a7056` and `885c4e0` and before the
+example commands under the live view's controls).

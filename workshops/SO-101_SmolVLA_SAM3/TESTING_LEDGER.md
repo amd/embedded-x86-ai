@@ -4916,3 +4916,93 @@ beyond the spoken command was spent on was not measured.
 **Still not measured.** A browser capturing a real microphone for the real
 Gemma: the browser's noise suppression and gain control, and its permission
 question.
+
+<a id="t-2026-12-16-sam3-environment-check"></a>
+## 2026-12-16 — `make setup-sam3` never found `.venv-sam3` present: its import check ends with a segmentation fault
+
+**Found** while reading the kernel log after the run with the real models
+of the entry before: a line `python[...]: segfault at 0 ip 0000000000000000`
+at every start of the launcher. The kernel log has 48 such lines from
+2026-12-15 21:45:09 to 2026-12-16 14:09:24: 3 on 2026-12-15 and 45 on
+2026-12-16. The crash report
+`/var/crash/_usr_bin_python3.12.1001.crash`, dated 2026-12-15 21:45:09, names
+the command: `.venv-sam3/bin/python -c 'import migraphx, onnxruntime, torch,
+transformers'` in the workshop folder, signal 11. That is the check by which
+`scripts/setup_sam3_ref.sh` (step 3 of 4 of `make setup-sam3`) decided
+whether `.venv-sam3` is present; its error output went to `/dev/null`. The
+packages of `.venv-sam3` are dated 2026-12-15 21:16.
+
+**Cause.** In `.venv-sam3` (ROCm 10.1.0, MIGraphX 2.18.0 and Torch
+2.14.0+rocm10.1.0 from Python packages, `filelock` 3.32.4 and
+`huggingface-hub` 1.30.0 as the reference's constraints name them), each
+command run with `.venv-sam3/bin/python -c`, once or, for the check itself,
+several times with the same status:
+
+| Imports, in this order | Exit status |
+|---|---|
+| `migraphx`; `onnxruntime`; `torch`; `transformers`, each alone | 0 |
+| `migraphx, onnxruntime, torch` | 0 |
+| `migraphx, onnxruntime, transformers` | 0 |
+| `migraphx, torch, transformers` | 139 |
+| `migraphx, onnxruntime, torch, transformers` (the check) | 139 |
+| `torch, migraphx, onnxruntime, transformers` | 0 |
+| `torch, transformers, migraphx, onnxruntime` | 0 |
+| `migraphx, sqlite3` | 0 |
+| `torch, sqlite3` | 0 |
+| `migraphx, torch, sqlite3` | 139 |
+| `torch, migraphx, sqlite3` | 0 |
+| `sqlite3, migraphx, torch` | 0 |
+| `migraphx, torch, filelock` | 139 |
+
+Python's own trace of the check's fault (`-X faulthandler`) ends in
+`sqlite3/dbapi2.py`, line 27 (`from _sqlite3 import *`, the module's
+compiled part),
+reached from `filelock/_async_read_write.py`, line 8, from
+`huggingface_hub`, from `transformers`. After `import migraphx, torch` the
+process has `_rocm_sdk_core/lib/rocm_sysdeps/lib/librocm_sysdeps_sqlite3.so`
+loaded. So: with `migraphx` imported before `torch`, the import of Python's
+`sqlite3` ends the process. Which library the fault lies in was not
+determined.
+
+**What it cost.** The check failed at every run, so step 3 ran
+`scripts/setup_sam3_env.sh` every time: three calls of `uv pip install` that
+found everything installed, and the checksums of four wheels. Measured on
+the set-up machine, one run each, wall-clock time:
+
+| Command | With the import check | With the change |
+|---|---|---|
+| `./scripts/setup_sam3_ref.sh` | 2.73 s (14:46:33) | 0.14 s |
+| `make setup` | 31.89 s (14:47:00, load average 2.10) | 23.56 s (14:49:38, load average 2.39) |
+
+The step alone is 2.6 s shorter. The two whole runs differ by 8.3 s, which
+is more than the step: one run each does not separate the change from the
+spread between runs. The 60 s limit that the launcher's test missed once on
+this day (entry before) is not explained by this check.
+
+**Changed.** `scripts/setup_sam3_env.sh --present` installs nothing and
+answers whether every package of the script's own list (14 names, those it
+printed as "installed versions" before) is installed, by the environment's
+metadata, without importing one; it names the first that is missing.
+`scripts/setup_sam3_ref.sh` asks that. The `make setup` of 14:49:38 printed
+`present: .venv-sam3` and left no segfault line in the kernel log.
+
+**Tests** (`tests/test_sam3_reference_env.py`, 6 new of 11; none uses the
+graphics processor), run with `tests/test_setup_targets.py`:
+
+| Run | Scenarios | Passed | Failed | Wall-clock time |
+|---|---|---|---|---|
+| both files, with the change | 34 | 34 | 0 | 6.13 s |
+| `test_sam3_reference_env.py`, the import check put back into `setup_sam3_ref.sh` | 11 | 10 | 1 | 7.04 s |
+
+The one that fails with the old check is
+`test_on_a_set_up_machine_setup_sam3_leaves_the_environment_as_it_is`: it
+runs the real `scripts/setup_sam3_ref.sh` on the set-up machine and reads
+which way step 3 went (it is skipped where SAM 3 is not set up to the end,
+where the script would download or build). Three tests ask `--present` of an
+empty Python environment into which only the metadata of packages is put:
+the first missing one is named, and with all 14 present and no file to
+import the answer is yes.
+
+**Not measured.** Whether the same order of imports faults on another
+machine or with ROCm from system packages, as in the reference's container.
+

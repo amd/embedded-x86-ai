@@ -56,7 +56,11 @@ PY
 fi
 
 echo "== 3 of 4: .venv-sam3"
-if [[ -x .venv-sam3/bin/python ]] && .venv-sam3/bin/python -c 'import migraphx, onnxruntime, torch, transformers' 2>/dev/null; then
+# Asked of the script that builds it, which looks its packages up and imports none. Until 2026-12-16 this
+# line imported migraphx, onnxruntime, torch and transformers with the error output discarded; that
+# import ends with a segmentation fault in this environment (setup_sam3_env.sh says why), so the
+# environment was never found present and the script that installs it ran at every run.
+if ./scripts/setup_sam3_env.sh --present; then
   echo "present: .venv-sam3"
 else
   ./scripts/setup_sam3_env.sh

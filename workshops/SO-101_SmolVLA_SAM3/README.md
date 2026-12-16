@@ -478,6 +478,21 @@ Gemma 4 on the NPU (FastFlowLM, the backend as it is in git) and the SAPIEN twin
 
 Why 10.1.0: the reference `sam3-tracker-rocm` v0.4.0-rc1 accepts exactly one combination, MIGraphX 2.18.0 for ROCm 10.1.0 with its plug-in for ONNX Runtime (`SUPPORTED_STACK` in its `tracker/ort_plugin_ep.py`), and refuses to finish a model build with any other. Its development branch named the same combination on 2026-12-09. So that both Python environments are on one release, `.venv` is on ROCm 10.1.0 as well. Both move together when the reference has a release for a newer ROCm. On 2026-12-09 `.venv` was tried on ROCm 10.2.0 and put back the same day (`DEVELOPMENT_LEDGER.md`, that date); SAM 3 on ROCm 10.2.0 was not tried.
 
+In `.venv-sam3` the order of imports decides whether a process survives
+them. With `migraphx` imported before `torch`, the import of Python's
+`sqlite3` module ends the process with a segmentation fault (measured on
+2026-12-16: `import migraphx, torch, sqlite3` ends with status 139,
+`import torch, migraphx, sqlite3` does not;
+[the ledger](TESTING_LEDGER.md#t-2026-12-16-sam3-environment-check)). ROCm's
+own copy of SQLite, `librocm_sysdeps_sqlite3.so`, is loaded in such a
+process; which library the fault lies in was not determined. `transformers`
+imports `sqlite3` through `huggingface_hub` and `filelock` 3.32.4, the
+version the reference's constraints name. The SAM 3 worker does not meet
+it: it runs in every test with the real SAM 3. `make setup-sam3` asks
+whether the environment is present without importing a package
+(`scripts/setup_sam3_env.sh --present` looks them up in the environment's
+metadata).
+
 The `igpu` voice backend is on another release because it is not a Python package: `scripts/setup_voice.sh` builds llama.cpp's server against the ROCm installed on the system, which on this machine is 10.2.0, and the server is a process of its own. The Python environments do not read a system ROCm. No command here changes the system's ROCm. This machine's integrated GPU is gfx1151. TorchCodec, LeRobot's video decoder, needs the system `ffmpeg` package.
 
 ### The main environment, `.venv`, and the voice path

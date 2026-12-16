@@ -4462,3 +4462,28 @@ Not measured: a person's voice and the real microphone; any figure of the
 track more than three times, and the reference's own figures on this day;
 the ten-layout three-cube run; the notebooks by hand. Nothing of this day
 is committed.
+
+<a id="t-2026-12-15-green-cube-in-the-box"></a>
+## 2026-12-15 — "put the green cube in the box", typed, through the demo's stack: one pick on layout seed 0
+
+The user asked for this sentence to be validated. It is not one of the 30
+pick sentences of `cube_commands.TEMPLATES`; the nearest are "put the green
+cube in the bin" and "hey robot, put the green cube in the box please". Run
+from the workshop folder with the Python of `.venv` and `PYTHONPATH=src`.
+Readiness before the launch: `scripts/check_setup.py` exit 0 at 23:04, with
+its warning that the locked-memory limit is 3982 MiB.
+
+| Job | Clock, exit | Command | Result |
+|---|---|---|---|
+| `green-box-231152` (tmux) | 23:11:52 to 23:13:14, exit 0 | `PYTHONPATH=src timeout 600 .venv/bin/python /tmp/so101-green-box/validate.py` (`/tmp/so101-green-box/green-box-231152.log`): `DemoStack(0).start()`, `session.submit("put the green cube in the box")`, one `wait_idle(300)`, `stack.close()`. Gemma on the NPU, port 8082. No `DemoView`, no microphone, no utilization window. | **1 scenario, 1 passed, 0 failed.** Gemma generated the robot command `pick_place(object: green cube, place: box)` 0.95 s after the request (prompt 882 tokens, 870 of them cached; 7 tokens generated, `pick green cube box: put`, where the client ended the request). The transcript: "picking the green cube", then "green cube: placed, rule held at step 241; in the bin at the end: yes". The pick ran its 400 steps with 8 plans and did not give up. From `submit` to the session's idle event: 12.2 s of wall-clock time, Gemma's 0.95 s included. After the run nothing listened on port 8082. |
+| `live-picks-232349` (tmux) | 23:23:49 to 23:25:40, exit 0 | `xvfb-run -a env PYTHONPATH=src timeout 900 .venv/bin/python /tmp/so101-green-box/time_live_picks.py` (`/tmp/so101-green-box/live-picks-232349.log`): what the demo notebook's cells 2 and 4 do (`DemoStack(0).start()`, `open_meters()`, `DemoView(stack.session).show()`, `stack.listen()`), then three typed sentences on layout seed 0, one after the other, each submitted as the view's text box submits it. Gemma on the NPU, the microphone open. This shell has no desktop display, so the utilization table drew on the virtual display `:100` (renderer OpenGL). | **3 scenarios, 3 passed, 0 failed** (a scenario passes when its pick ends and is timed). Wall-clock time of a pick, from the session's event that the robot command is complete to its idle event, least / median / most: **11.3 / 11.6 / 11.7 s**; each pick 400 steps and 8 plans, and the view drew 124 to 128 frames per pick. SAM 3's 16 outlines of a pick took 2.00, 1.88 and 1.87 s in total: 48 outlines in 5.75 s, a mean of 0.12 s per camera. SmolVLA's 8 plans of a pick took 0.99, 0.99 and 0.97 s in total. Gemma generated the robot command of each typed sentence after 0.94, 0.92 and 0.92 s (prompt 882 tokens, 870 of them cached; 7 tokens generated, each time). All three cubes were placed: red at step 174, green ("put the green cube in the box") at step 215, blue at step 161; in the bin at the end: yes, three times. After the run nothing listened on port 8082. |
+
+Not measured: the spoken sentence, another layout, a second run of either
+job, a pick while a page of an editor reads the picture, and the utilization
+table on a desktop's display.
+
+The figures of 2026-11-23 for the same demo ("The pause at every plan",
+above) are higher: about 0.8 s standing and 2.2 s moving per 50 steps, which
+is about 24 s for the 8 plans of a pick, and 0.27 s per camera inside SAM 3.
+What changed between the two dates was not looked for. The demo notebook's
+section "Timing" states the figures of `live-picks-232349`.

@@ -166,12 +166,14 @@ def test_both_notebooks_check_the_setup_with_one_call():
 
 
 def test_the_prerequisites_of_both_notebooks_are_the_launcher_or_the_kernel_and_no_setup_script():
-    """One section, two ways: ./run_notebooks.sh, or the kernel in VS Code or Cursor. No single setup script is named
+    """One section, the notebook's first, two ways: ./run_notebooks.sh, or the kernel in VS Code or Cursor. No single setup script is named
     anywhere in a notebook's text, and the way to the kernel is said once."""
     for path in sorted(NOTEBOOKS.glob("*.ipynb")):
         cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
         text = "\n".join("".join(c["source"]) for c in cells if c["cell_type"] == "markdown")
         assert text.count("## Prerequisites") == 1, path.name
+        # It is the first section: what to do before anything is explained.
+        assert re.findall(r"^## .+$", text, flags=re.MULTILINE)[0] == "## Prerequisites", path.name
         section = text[text.index("## Prerequisites"):].split("\n## ")[0]
         bullets = [line for line in section.splitlines() if line.startswith("- ")]
         assert len(bullets) == 2, path.name

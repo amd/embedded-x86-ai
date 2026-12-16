@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Callable
 
 from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
-from so101_smolvla_sam3.demo_console import Snapshot, VoiceLevel, cubes_in_bin
+from so101_smolvla_sam3.demo_console import MICROPHONE_IDLE, Snapshot, VoiceLevel, cubes_in_bin
 from so101_smolvla_sam3.pick_place import (
     DEFAULT_STEPS_PER_PICK,
     PickCommand,
@@ -42,6 +42,20 @@ from so101_smolvla_sam3.voice.intents import ParsedCommand
 logger = logging.getLogger(__name__)
 
 TRANSCRIPT_LINES = 40
+# What the picture's transcript says once the demo listens, by whose microphone it is (the label of
+# ``voice.microphone.MachineMicrophone`` or ``BrowserMicrophone``), and what the notebook's live cell
+# prints under the picture.
+LISTENING = {
+    "": "listening to this machine's microphone; say a command",
+    "browser": f'press "{MICROPHONE_IDLE}" under the picture, then say a command',
+}
+HOW_TO_SPEAK = {
+    "": "Listening to the microphone of the machine this kernel runs on: say a command there, or type one into the box.",
+    "browser": (
+        f'To speak a command, press "{MICROPHONE_IDLE}" under the picture and allow the microphone when your '
+        "browser asks. Or type a command into the box."
+    ),
+}
 # A command whose steps end with the cube in the gripper goes on until the cube is placed; at
 # this many steps it gives up and the arm is driven home (the user, 2026-11-24: "after 1000
 # steps the robot should give up and go back to the default/home position").
@@ -105,9 +119,14 @@ class DemoSession:
         self.page = None
         self.view = None
         # A browser asks to send its own microphone's sound (the page's "sound" address): this is
-        # called with the sample rate and the samples per frame, and gives the sound to write the
-        # frames into, or None. Set by the stack once it listens (``DemoStack.listen``).
+        # called with the sample rate and the samples per frame, and gives what the browser's
+        # frames are written into, or None. Set by the stack when it listens to the browser's
+        # microphone (``DemoStack.listen``); None while it listens to this machine's.
         self.hear_browser = None
+        # ``voice`` is written by three threads (the microphone's, the request's, the one that
+        # starts the listening), each its own fields: one at a time, so that none writes back
+        # what another has just changed.
+        self._voice_fields = threading.Lock()
         # One request runs, at most one waits behind it; a newer one replaces the waiting one.
         # ``_pending`` holds the requests not yet claimed by the worker: the one it is about to
         # take and, at most, one more. All of it lives under one condition, so a request is
@@ -134,26 +153,27 @@ class DemoSession:
 
     # -- the microphone's callbacks (other threads) -----------------------------
 
-    def on_level(self, level: float, speaking: bool) -> None:
-        self.voice = replace(self.voice, available=True, level=level, speaking=speaking, time=time.monotonic())
+    def _voice(self, **fields) -> None:
+        with self._voice_fields:
+            self.voice = replace(self.voice, **fields)
         self.changed.set()
+
+    def on_level(self, level: float, speaking: bool) -> None:
+        self._voice(available=True, level=level, speaking=speaking, time=time.monotonic())
 
     def on_busy(self, busy: bool) -> None:
-        self.voice = replace(self.voice, busy=busy)
-        self.changed.set()
+        self._voice(busy=busy)
 
     def microphone_failed(self, error: str) -> None:
-        self.voice = replace(self.voice, available=False, error=error, source="")
+        self._voice(available=False, error=error, source="")
         self.say("no microphone: type a command", "error")
 
-    def microphone_changed(self, sound, error: str | None) -> None:
-        """The Listener reads ``sound`` from now on (this machine's microphone or a browser's), or
-        could not open it: at the start and at every change."""
-        if error is not None:
-            self.microphone_failed(error)
-            return
-        self.voice = replace(self.voice, error=None, source=sound.label)
-        self.say(f"listening to {sound.name}; say a command", "note")
+    def microphone_opened(self, sound) -> None:
+        """The listener reads ``sound`` from now on, to its stop: this machine's microphone
+        (``MachineMicrophone``) or the browser's (``BrowserMicrophone``), which is silent until
+        the browser's user has pressed the live view's button."""
+        self._voice(available=True, error=None, source=sound.label)
+        self.say(LISTENING[sound.label], "note")
 
     # -- the two events of a command ----------------------------------------------
 
@@ -433,40 +453,53 @@ class DemoStack:
         return self
 
     def listen(self, device=None, wait_s: float = 10.0) -> bool:
-        """Start listening, to this machine's microphone; False, with the reason in the picture,
-        when it cannot be opened. From then on a browser may send its own microphone's sound in
-        its place (``DemoSession.hear_browser``), also when this machine has none.
+        """Start listening; False, with the reason in the picture, when the microphone cannot be
+        opened. ``how_to_speak`` then says what the user has to do to be heard.
 
-        Asked again while the microphone is open (the notebook's live cell run a second time), it
-        starts nothing: a second listener would send every sentence to Gemma twice."""
-        from so101_smolvla_sam3.voice.microphone import Listener
+        Whose microphone is decided here, once, and holds until the stop. In a kernel of the
+        notebooks' server (``demo_page.relay_route``) it is the microphone of the browser that
+        shows the live view: the server passes that browser's sound on, and the person sits at
+        the browser, which may run on another computer than this kernel. In every other kernel
+        (VS Code, Cursor, a terminal), whose page can send no sound, it is this machine's.
+
+        Asked again while it listens (the notebook's live cell run a second time), it starts
+        nothing: a second listener would send every sentence to Gemma twice."""
+        from so101_smolvla_sam3.demo_page import relay_route
+        from so101_smolvla_sam3.voice.microphone import BrowserMicrophone, Listener
 
         if self.listener is not None and self.listener.opened.is_set() and self.listener.error is None:
             return True
         if self.listener is not None:
-            self.listener.stop()  # the one that could not open: it would still take a browser's sound
+            self.listener.stop()  # the one that could not open
         session = self.session
         # Two events per command: the call the moment Gemma has written it (the pick starts on
         # it), then the whole answer with the words Gemma heard and the seconds it took.
         client = self.client
-        self.listener = Listener(client, device=device).start(
+        listener = self.listener = Listener(client, device=device, browser=relay_route() is not None)
+        # A browser that asks to send its sound is given the listener's microphone, when that is
+        # the browser's; set before the listener starts, and never changed while it runs.
+        session.hear_browser = listener.sound.sender if isinstance(listener.sound, BrowserMicrophone) else None
+        listener.start(
             on_call=session.command_received,
             on_command=lambda answer: session.transcript_received(answer, client.last_total_s),
             on_level=session.on_level, on_busy=session.on_busy,
-            # Says in the picture whose microphone is read, or why none is: now and at every change.
-            on_microphone=session.microphone_changed,
         )
-        # Also without a microphone on this machine the listener takes a browser's sound.
-        session.hear_browser = self._hear_browser
-        if not self.listener.opened.wait(wait_s):
-            session.microphone_failed(f"not opened within {wait_s:.0f} s")
+        # One bounded wait for the microphone thread's own word that the microphone streams, or
+        # why it does not.
+        error = listener.error if listener.opened.wait(wait_s) else f"not opened within {wait_s:.0f} s"
+        if error is not None:
+            session.microphone_failed(error)
             return False
-        return self.listener.error is None
+        session.microphone_opened(listener.sound)
+        return True
 
-    def _hear_browser(self, rate: int, samples: int):
-        """A browser asks to send its microphone's sound: the listener's sound for it, or None."""
+    @property
+    def how_to_speak(self) -> str:
+        """What the user has to do to be heard, as one sentence: the notebook's live cell prints it."""
         listener = self.listener
-        return None if listener is None else listener.browser_sound(rate, samples)
+        if listener is None or not listener.opened.is_set() or listener.error is not None:
+            return "No microphone could be opened: type a command into the box."
+        return HOW_TO_SPEAK[listener.sound.label]
 
     def close(self) -> None:
         for part, close in (

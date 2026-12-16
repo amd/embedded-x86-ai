@@ -17,6 +17,7 @@ A test that needs it is skipped where no Chromium is found (``available``): one 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -25,6 +26,8 @@ import urllib.request
 from pathlib import Path
 
 import websocket
+
+from limits import BROWSER_S, EVENT_S, Deadline, end, ended_after
 
 PROGRAMS = ("chrome-headless-shell", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable")
 DONE = "so101Done"  # the function of the page by which a script hands back its result
@@ -47,7 +50,12 @@ def available() -> str | None:
 class Chromium:
     """One Chromium without a window. ``close`` ends it."""
 
-    def __init__(self, script_limit_s: float = 60) -> None:
+    def __init__(self, script_limit_s: float = BROWSER_S, sound_device: bool = False, environment: dict | None = None) -> None:
+        """``sound_device``: the browser captures the machine's sound device (the default source of its
+        sound server) in place of its stand-in microphone. ``environment`` are variables the browser's
+        process gets on top of this one's (``sound_device.Microphone.environment``). ``script_limit_s``
+        is the limit of one command to the browser: a page loaded, a script run to its answer."""
+        self._limit = script_limit_s
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
@@ -58,22 +66,24 @@ class Chromium:
         # sandbox, and the browser ends at once without the flag. It loads pages of this machine only.
         self._process = subprocess.Popen(
             [program(), "--headless", f"--remote-debugging-port={port}", f"--user-data-dir={self._profile}",
-             "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+             *(() if sound_device else ("--use-fake-device-for-media-stream",)), "--use-fake-ui-for-media-stream",
              "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-sandbox", "about:blank"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env={**os.environ, **(environment or {})})
         try:
-            # The browser's own line that it listens; its output ends when it could not start.
-            for line in self._process.stderr:
-                if "DevTools listening" in line:
-                    break
-            else:
-                raise RuntimeError("Chromium ended before it listened")
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=30) as answer:
+            # The browser's own line that it listens. Its output ends when it could not start, and
+            # when it has not written the line within the limit (``ended_after``).
+            with ended_after(self._process, BROWSER_S):
+                for line in self._process.stderr:
+                    if "DevTools listening" in line:
+                        break
+                else:
+                    raise RuntimeError("Chromium ended before it listened")
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=EVENT_S) as answer:
                 self.version = json.loads(answer.read())["Browser"]
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=30) as answer:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=EVENT_S) as answer:
                 page = next(target for target in json.loads(answer.read()) if target["type"] == "page")
             self._socket = websocket.create_connection(
-                page["webSocketDebuggerUrl"], timeout=script_limit_s, suppress_origin=True)
+                page["webSocketDebuggerUrl"], timeout=EVENT_S, suppress_origin=True)
             self._ask("Page.enable")
             self._ask("Runtime.enable")
             self._ask("Runtime.addBinding", {"name": DONE})
@@ -83,15 +93,19 @@ class Chromium:
 
     def _ask(self, method: str, params: dict | None = None, until=None):
         """The browser's answer to one command or, with ``until`` (an event's name and a test of its
-        content), that event. Fails when it has not come within the limit given at the start."""
+        content), that event. Fails when it has not come within the limit given at the start: the
+        limit is of the whole wait, not of each message read (the browser sends its other events on
+        the same connection, for as long as the page does something)."""
         self._id += 1
         self._socket.send(json.dumps({"id": self._id, "method": method, "params": params or {}}))
         answer = event = None
+        deadline = Deadline(self._limit, f"Chromium: {method} " + ("answered" if until is None else f"and {until[0]}"))
         while answer is None or (until is not None and event is None):
+            self._socket.settimeout(deadline.left())
             try:
                 message = json.loads(self._socket.recv())
             except websocket.WebSocketTimeoutException:
-                raise RuntimeError(f"Chromium: no answer to {method} within the limit") from None
+                raise deadline.missed() from None
             if message.get("id") == self._id:
                 if "error" in message:
                     raise RuntimeError(f"Chromium: {message['error']}")
@@ -123,9 +137,5 @@ class Chromium:
             if self._socket is not None:
                 self._socket.close()
         finally:
-            self._process.terminate()
-            try:
-                self._process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                self._process.kill()
+            end(self._process)
             shutil.rmtree(self._profile, ignore_errors=True)

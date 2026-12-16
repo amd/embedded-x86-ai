@@ -529,8 +529,9 @@ def test_listening_asked_for_again_opens_no_second_microphone(monkeypatch, first
     started = []
 
     class Listener:
-        def __init__(self, client, device=None) -> None:
+        def __init__(self, client, device=None, browser=False) -> None:
             self.opened, self.error = threading.Event(), None
+            self.sound = microphone.MachineMicrophone(16000, 320)  # never opened here
 
         def start(self, **callbacks):
             started.append(sorted(callbacks))

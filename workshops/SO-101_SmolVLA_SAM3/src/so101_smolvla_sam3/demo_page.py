@@ -69,6 +69,13 @@ RELAY_ENV = "SO101_DEMO_PAGE_ROUTE"
 PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b")
 
 
+def relay_route() -> str | None:
+    """The first part of the address under which the notebooks' server relays the pages of this
+    kernel, and passes a browser's microphone on to them; None when the server that started this kernel
+    does neither (a kernel of VS Code or Cursor, or of a JupyterLab not started by ``run_notebooks.sh``)."""
+    return os.environ.get(RELAY_ENV) or None
+
+
 class DemoPage:
     """One local server: ``/<token>/picture`` streams the newest frame, ``/<token>/do?action=...`` acts,
     and ``/<token>/sound`` takes a browser's microphone."""
@@ -208,7 +215,7 @@ class DemoPage:
         """This page's address on the notebooks' server, after that server's own base address:
         ``so101-demo-page/<port>/<token>``. None when the server that started this kernel does not relay
         (a kernel of VS Code or Cursor, or of a JupyterLab not started by ``run_notebooks.sh``)."""
-        route = os.environ.get(RELAY_ENV)
+        route = relay_route()
         return f"{route}/{self.port}/{self.token}" if route else None
 
     def url(self, action: str) -> str:
@@ -226,7 +233,7 @@ class DemoPage:
 
     def on_sound(self, take: Callable[[int, int], object]) -> None:
         """``take(rate, samples)`` runs when a browser begins to send its microphone's sound, and gives
-        the sound its frames are written into (``voice.microphone.BrowserSound``), or None to refuse."""
+        what its frames are written into (``voice.microphone.BrowserSender``), or None to refuse."""
         self._take_sound = take
 
     def end_sounds(self) -> None:

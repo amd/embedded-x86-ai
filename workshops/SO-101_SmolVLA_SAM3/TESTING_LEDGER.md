@@ -5077,3 +5077,160 @@ The three that fail with the old order: the script's check has to name
 status 0 (skipped where SAM 3 is not set up); and the real
 `scripts/setup_sam3_ref.sh` has to leave the set-up environment as it is and
 write nothing to its error output.
+
+<a id="t-2026-12-16-the-test-run-that-did-not-end"></a>
+## 2026-12-16 — The browser's microphone decided once, a test run that did not end, and the limits of the tests' waits
+
+**Reported** by the user at 17:27, by hand, in the notebook from another
+computer: "Start the Demo Components takes a lot longer now and the mic does
+not work through the browser".
+
+**The start.** The machine's own records of that start: another program
+(a k3s stack) had filled the memory, and the machine swapped about 10.6 GB
+in and 13.5 GB out while the demo's models loaded. The start cell printed
+the SAPIEN scene after 114.3 s. The user stopped k3s at 17:29; the start of
+18:27 printed the scene after 39.6 s. No change of this repository is in
+that difference.
+
+**The microphone at 17:27: cause not found.** Nothing on the kernel's side
+recorded what the browser did: a failure in the browser was written beside
+the button only. That is changed below, so that the next failure is in the
+picture's transcript and in JupyterLab's terminal.
+
+**Changed in the code.** The listener of the entry
+["A spoken command from another computer"](#t-2026-12-16-the-browsers-microphone)
+changed over between the machine's microphone and a browser's while it ran.
+Now:
+
+- `DemoStack.listen` decides once whose microphone the listener reads, and
+  the listener reads that one from its start to its stop: `BrowserMicrophone`
+  in a kernel of the notebooks' server, `MachineMicrophone` in every other
+  kernel (`src/so101_smolvla_sam3/voice/microphone.py`).
+- Browsers are the `BrowserMicrophone`'s senders (`BrowserSender`), one at a
+  time: a second one ends the first. Who the sender is, the frames that
+  wait, the sample clock and the end are under one condition.
+- The button "use this browser's microphone" is never disabled. Its script
+  has one way out, `end`, which runs once; the start looks after each step
+  it waited for whether the end has come.
+- A failure in the browser is told to the demo (the page's action
+  `microphone_failed`) and stands in the picture's transcript; the relay
+  writes each connection's start, end and refusal into JupyterLab's terminal,
+  without the page's token.
+- Without a sender the voice meter's line reads "microphone off: press the
+  button below"; the live cell prints how to speak (`stack.how_to_speak`).
+
+**The test run that did not end.** To see whether the tests notice a start
+that goes on after a second press, the three checks for the end were taken
+out of the button's script (`src/so101_smolvla_sam3/demo_view.py`, the lines
+`if(ended)` after the steps `getUserMedia`, `addModule` and `resume`), in
+the working tree. The run of `tests/test_demo_view_in_chromium.py` did not
+end and was killed after more than seven minutes; in that time the user
+started the demo from the same tree, and its kernel loaded the damaged
+script. The file was restored at once; a kernel started in that time has to
+be restarted.
+
+Cause, reproduced on a copy of the tree with Python's stack printed after
+100 s (`-o faulthandler_timeout=100`): the test waited for the browser's end
+with `while _read(sound) is not None: pass`
+(`tests/test_demo_view_in_chromium.py:166` of that tree). Each read had a
+limit of 30 s; the loop had none. With the checks gone, the first press's
+start ran on after the second press and opened a connection that sent
+frames for ever, so every read returned a frame within 20 ms. The test had
+passed its check before the loop, `assert len(heard) == 1`, because that
+connection had not arrived yet: the check took "not yet" for "never". In
+Firefox the connection arrived earlier and the same check failed; that
+test took 30 s. Four such loops existed (two in each of the two files). pytest sets no
+limit per test.
+
+**Changed in the tests.**
+
+- The tests wait for the end itself, once: `Sound.ends` in
+  `tests/test_demo_page_relay.py`, an event the sender sets through
+  `BrowserSender.when_ended`. A browser that goes on sending fails the test
+  there, at the limit.
+- Every loop that reads from another program has one limit for the whole
+  loop (`tests/limits.py`: `ended_after` for a program's output, `Deadline`
+  for a connection): the starts of geckodriver, Chromium and JupyterLab, a
+  command to Chromium, a cell run in a kernel, the watcher of the sound
+  device. The test page's read of a request ended only on its last line and
+  spun on a closed connection; it now ends with the connection.
+- The second press is no longer checked by what has arrived by some time.
+  The test presses again inside the step the start waits for, once for each
+  of the three steps, and reads the page's own state at the moment that step
+  has ended and the start has run on from it: the button's text, the text
+  beside it, the states of the microphone's tracks, the number of
+  WebSockets the page opened, and the number of failures it told the demo.
+
+**The limits.** Measured on the machine of this ledger (Firefox 161,
+Chromium 158), one run of the five test files with a browser's sound in
+them, 46 scenarios in 117 s wall-clock time, the longest time any wait took,
+of 624 waits at 78 places:
+
+| Wait | Longest measured | Limit before | Limit now |
+|---|---|---|---|
+| an event of the machine's own programs: a frame read, a sender taken, a line of the server's output, a connection opened or closed, an action of the page, a program ended | 0.44 s | 30 s; none for a loop | 10 s (`EVENT_S`) |
+| one command to a browser: its start, a page loaded, a script run | 1.28 s | 60 s for a script, 120 s for a page, 180 s for the request; none for the browser's start | 20 s (`BROWSER_S`) |
+| a spoken sentence acted on | 2.89 s | 60 s | 20 s (`SPOKEN_S`) |
+| JupyterLab started by the launcher, which runs `make setup` first; a kernel started; a cell of a test run | 21.4 s | 60 s for the start, 120 s for each read from a kernel | 60 s (`PROCESS_S`) |
+
+`tests/test_demo_notebook.py` keeps its own limit of 900 s for one run of a
+cell with the real models; it is now of the whole run, not of each read.
+
+**The checks of the button's script taken out, one at a time**, on a copy
+of the tree (`src` and `tests` copied, the rest linked), the two view files
+each time (13 scenarios), wall-clock time of the run:
+
+| Taken out of the button's script | Scenarios | Passed | Failed | Time | What failed |
+|---|---|---|---|---|---|
+| nothing | 13 | 13 | 0 | 61 s | |
+| the check after `getUserMedia` | 13 | 11 | 2 | 58 s | second press during `getUserMedia`, both browsers: the microphone's track is still `live` |
+| the checks after `getUserMedia`, `addModule` and `resume` (the damage of the run that did not end) | 13 | 11 | 2 | 59 s | the same two |
+| the check in the `catch` | 13 | 11 | 2 | 61 s | a failure told to the demo for a press: in Firefox during `resume`, in Chromium during `addModule` |
+| the request that tells the demo of a failure | 13 | 12 | 1 | 72 s | the browser that may not use its microphone: nothing told within 10 s |
+| the check after `resume` alone | 13 | 13 | 0 | 59 s | nothing |
+
+The last row: in these two browsers a step taken after the audio context
+was closed fails, and the `catch`'s check ends the start. So the checks
+after `addModule` and after `resume` are not told apart from their absence
+by any test here; they are kept so that the start does not depend on a
+browser failing that step. Before the limits were changed, four rules of
+`BrowserMicrophone` were taken out one at a time (the lock around the voice
+fields, the sender's check when a frame is put, the clock's restart for a
+new sender, the older sender's end): each failed 1 or 2 scenarios of
+`tests/test_browser_sound.py`.
+
+**Tests**, one run in the working tree at 19:08, 173.85 s wall-clock time,
+no model, the graphics processor and the NPU not used: 318 scenarios, 318
+passed, 0 failed.
+
+| File | Scenarios |
+|---|---|
+| `tests/test_limits.py` (new): a sender that never stops, a program that never writes the awaited line, a program that does not end when asked, a connection on which other messages keep coming, a page that keeps Chromium busy; each wait ends at a limit of 0.5 s | 5 |
+| `tests/test_browser_sound.py` | 21 |
+| `tests/test_demo_page_relay.py`, with a cell that prints without end, whose run ends at its limit | 15 |
+| `tests/test_demo_view_in_firefox.py`, with the second press in each of 3 steps and the browser that may not use its microphone | 8 |
+| `tests/test_demo_view_in_chromium.py`, with the second press in each of 3 steps | 5 |
+| `tests/test_browser_microphone_device.py` (new): the recorded sentence played into a PipeWire loopback device of 48 kHz that Firefox and Chromium capture, the button pressed, a stand-in for Gemma; the green cube ends in the bin, with no break in the sound and no overflow | 2 |
+| `tests/test_demo.py` | 21 |
+| `tests/test_demo_notebook_text.py` | 8 |
+| `tests/test_demo_console.py` | 5 |
+| `tests/test_voice_continuous.py` | 24 |
+| `tests/test_notebooks_launcher.py` | 5 |
+| `tests/test_sam3_reference_env.py` | 8 |
+| `tests/test_setup_targets.py` | 23 |
+| `tests/test_spoken_track_score.py` | 2 |
+| `tests/test_voice_recordings.py` | 166 |
+
+**Not measured.**
+
+- `tests/test_demo_notebook.py` (the notebook with the real models) was not
+  run after this change. Its second run now also asserts the live cell's
+  line and the picture's note for the browser's microphone.
+- The rest of the suite was not run after this change.
+- A person's voice at a real microphone in a browser on another computer,
+  with the real Gemma.
+- Two waits of the same kind in other test files were found and not
+  changed: `tests/test_utilization_window.py`, `_start`, reads a program's
+  output without a limit (its two tests are skipped on this machine, which
+  is not in `tests/utilization_machines.py`), and the suite has no limit per
+  test.

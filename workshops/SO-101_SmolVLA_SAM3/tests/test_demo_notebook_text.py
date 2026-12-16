@@ -189,13 +189,12 @@ def test_section_2_and_the_live_cell_say_whose_microphone_listens_and_name_the_b
     (``demo_view._microphone``); the section names that button by the words that stand on it."""
     section = next(cell for cell in _markdown() if cell.startswith("## 2. Live Demo"))
     give_a_command = section.split("**What happens.**")[0]
-    assert "The microphone is the one of the machine this notebook's kernel runs on" in give_a_command
-    assert "If your browser runs on another computer, that machine does not hear you" in give_a_command
-    assert f"in JupyterLab, press **{MICROPHONE_IDLE}** under the picture" in give_a_command
-    assert "In VS Code or Cursor there is no such button, and you type your commands" in give_a_command
+    assert "**In JupyterLab** (started with `notebooks/run_notebooks.sh`) it is the microphone of the computer your browser runs on" in give_a_command
+    assert f"Press **{MICROPHONE_IDLE}** under the picture and allow the microphone when the browser asks" in give_a_command
+    assert "**In VS Code or Cursor** there is no such button: the demo listens to the microphone of the machine this notebook's kernel runs on" in give_a_command
     controls = section.split("**Controls.**")[1].split("**How a pick ends.**")[0]
     assert f"- **{MICROPHONE_IDLE}**, in JupyterLab only," in controls
     cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
     live = next("".join(c["source"]) for c in cells if c["cell_type"] == "code" and "stack.listen()" in "".join(c["source"]))
-    assert "listening to the microphone of the machine this kernel runs on; say a command there" in live
-    assert "in JupyterLab, the microphone button under the picture sends the microphone of the computer your browser runs on" in live
+    # The cell prints the stack's own sentence on how to be heard, whichever microphone it is.
+    assert live.rstrip().endswith("stack.listen()\nprint(stack.how_to_speak)")

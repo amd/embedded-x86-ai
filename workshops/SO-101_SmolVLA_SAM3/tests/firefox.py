@@ -7,8 +7,10 @@ the standard library only: no package is added for it.
 
 The browser gets a stand-in microphone (Firefox's own, a tone, by ``media.navigator.streams.fake``) and
 answers the permission question itself (``media.navigator.permission.disabled``): a test cannot press the
-browser's own dialog, and the machine's sound device is not part of these tests. Sound that a page plays
-is allowed without a click (``media.autoplay.*``), as it is for a page whose button was pressed.
+browser's own dialog. Sound that a page plays is allowed without a click (``media.autoplay.*``), as it is
+for a page whose button was pressed. A test changes these with ``preferences``: ``SOUND_DEVICE`` for the
+browser's own capture of the machine's sound device, ``NO_MICROPHONE`` for a browser whose user has
+answered the permission question with "no".
 
 A test that needs it is skipped where ``firefox`` or ``geckodriver`` is not installed (``available``).
 """
@@ -16,12 +18,19 @@ A test that needs it is skipped where ``firefox`` or ``geckodriver`` is not inst
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import subprocess
 import urllib.error
 import urllib.request
 
+from limits import BROWSER_S, EVENT_S, end, ended_after
+
+# The browser captures the machine's sound device (the default source of its sound server).
+SOUND_DEVICE = {"media.navigator.streams.fake": False}
+# The page may not use the microphone: the permission question is asked, and answered "no" for every page.
+NO_MICROPHONE = {"media.navigator.permission.disabled": False, "permissions.default.microphone": 2}
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"  # the key WebDriver gives an element's handle under
 ENTER = "\ue007"  # WebDriver's code for the Enter key
 
@@ -35,21 +44,28 @@ def available() -> str | None:
 class Firefox:
     """One Firefox without a window. ``close`` ends it and its driver."""
 
-    def __init__(self, script_limit_s: float = 60) -> None:
+    def __init__(self, script_limit_s: float = BROWSER_S, preferences: dict | None = None, environment: dict | None = None) -> None:
+        """``preferences`` are set on top of this file's; ``environment`` are variables the browser's
+        process gets on top of this one's (``sound_device.Microphone.environment``). ``script_limit_s``
+        is the limit of one command to the browser: a page loaded, a script run to its answer."""
+        self._limit = script_limit_s
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
         self._driver = subprocess.Popen(
-            ["geckodriver", "--port", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            ["geckodriver", "--port", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env={**os.environ, **(environment or {})})
         self._base = f"http://127.0.0.1:{port}"
         self._session = None
         try:
-            # The driver's own line that it listens; its output ends when it could not start.
-            for line in self._driver.stdout:
-                if "Listening on" in line:
-                    break
-            else:
-                raise RuntimeError("geckodriver ended before it listened")
+            # The driver's own line that it listens. Its output ends when it could not start, and
+            # when it has not written the line within the limit (``ended_after``).
+            with ended_after(self._driver, EVENT_S):
+                for line in self._driver.stdout:
+                    if "Listening on" in line:
+                        break
+                else:
+                    raise RuntimeError("geckodriver ended before it listened")
             started = self._ask("POST", "/session", {"capabilities": {"alwaysMatch": {"moz:firefoxOptions": {
                 "args": ["-headless"],
                 "prefs": {
@@ -57,12 +73,13 @@ class Firefox:
                     "media.navigator.permission.disabled": True,
                     "media.autoplay.default": 0,
                     "media.autoplay.blocking_policy": 0,
+                    **(preferences or {}),
                 },
             }}}})
             self._session = started["sessionId"]
             self.version = started["capabilities"]["browserVersion"]
             self._ask("POST", f"/session/{self._session}/timeouts",
-                      {"script": int(script_limit_s * 1000), "pageLoad": 120000})
+                      {"script": int(script_limit_s * 1000), "pageLoad": int(script_limit_s * 1000)})
         except BaseException:
             self.close()
             raise
@@ -72,7 +89,9 @@ class Firefox:
             self._base + path, method=method, data=None if body is None else json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=180) as answer:
+            # The driver answers a command that the browser has not finished within the command's limit
+            # with its own error; the connection's limit lies behind that, for a driver that answers nothing.
+            with urllib.request.urlopen(request, timeout=self._limit + EVENT_S) as answer:
                 return json.loads(answer.read())["value"]
         except urllib.error.HTTPError as error:
             value = json.loads(error.read()).get("value", {})
@@ -116,8 +135,4 @@ class Firefox:
             except (RuntimeError, OSError):
                 pass
             self._session = None
-        self._driver.terminate()
-        try:
-            self._driver.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            self._driver.kill()
+        end(self._driver)

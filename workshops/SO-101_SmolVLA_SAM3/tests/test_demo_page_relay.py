@@ -13,7 +13,7 @@ on its text here, and run in Firefox by tests/test_demo_view_in_firefox.py.
 
 The same day the spoken command was not heard there: the kernel had opened its own machine's microphone.
 The second half of the tests sends sound the way the browser's button does, on a WebSocket to the server's
-port, and reads it where the demo's listener would (``voice.microphone.BrowserSound``).
+port, and reads it where the demo's listener would (``voice.microphone.BrowserMicrophone``).
 """
 
 from __future__ import annotations
@@ -37,10 +37,12 @@ import numpy as np
 import pytest
 import websocket
 
+from limits import EVENT_S, PROCESS_S, SPOKEN_S, Deadline, end, ended_after
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ENV, RELAY_ROUTE, DemoPage
 from so101_smolvla_sam3.demo_view import _PIXEL, MICROPHONE_BUSY, MICROPHONE_IDLE, NO_PICTURE, DemoView, StopControl
 from so101_smolvla_sam3.notebook_server import LISTENING, NO_LONGER_READ, NO_PAGE
-from so101_smolvla_sam3.voice.microphone import BrowserSound
+from so101_smolvla_sam3.demo import LISTENING as SAYS_LISTENING
+from so101_smolvla_sam3.voice.microphone import BrowserMicrophone
 from so101_smolvla_sam3.voice.speech import SyntheticVoice
 from spoken_track import Speaker, monologue
 from test_browser_sound import HeardGemma, _device
@@ -52,16 +54,40 @@ RATE, SAMPLES = 16000, 320  # the listener's frames: 20 ms at 16 kHz
 SOUND = f"sound?rate={RATE}&samples={SAMPLES}"
 
 
+class Output:
+    """What a process writes, line by line, for a test that waits for one of its lines."""
+
+    def __init__(self, lines: list, stream) -> None:
+        self._lines, self._more = lines, threading.Condition()
+        threading.Thread(target=self._read, args=(stream,), daemon=True).start()
+
+    def _read(self, stream) -> None:
+        for line in stream:
+            with self._more:
+                self._lines.append(line)
+                self._more.notify_all()
+
+    def said(self, text: str, timeout: float = EVENT_S) -> str:
+        """The first line with ``text`` in it; one bounded wait for the process's own line."""
+        found: list = []
+        with self._more:
+            arrived = self._more.wait_for(
+                lambda: found.extend(line for line in self._lines if text in line) or bool(found), timeout)
+        assert arrived, f"the server wrote no line with {text!r}"
+        return found[0]
+
+
 class Server:
     """The launcher's JupyterLab, and a browser's view of it: requests carry the server's cookie only."""
 
-    def __init__(self, port: int, token: str) -> None:
+    def __init__(self, port: int, token: str, output: Output | None = None) -> None:
         self.port, self.token = port, token
+        self.output = output  # what the server writes into the terminal it was started in
         self.base = f"http://127.0.0.1:{port}"
         self.cookies = http.cookiejar.CookieJar()
         self.browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
         # Signing in, as opening the address the launcher prints does: the server answers with its cookie.
-        self.browser.open(f"{self.base}/lab?token={token}", timeout=30).close()
+        self.browser.open(f"{self.base}/lab?token={token}", timeout=EVENT_S).close()
 
     def relay(self, port: int, token: str, rest: str) -> str:
         return f"{self.base}/{RELAY_ROUTE}/{port}/{token}/{rest}"
@@ -70,7 +96,7 @@ class Server:
         """The address of ``rest`` on the page, on this server."""
         return self.relay(page.port, page.token, rest)
 
-    def get(self, url: str, timeout: float = 30):
+    def get(self, url: str, timeout: float = EVENT_S):
         return self.browser.open(url, timeout=timeout)
 
     def socket(self, url: str, signed_in: bool = True, origin: str | None = None):
@@ -78,7 +104,7 @@ class Server:
         server's cookie and the page's origin. ``origin``: as a page of another site would."""
         cookie = "; ".join(f"{c.name}={c.value}" for c in self.cookies) if signed_in else None
         return websocket.create_connection(
-            "ws" + url.removeprefix("http"), timeout=30, cookie=cookie, origin=origin or self.base)
+            "ws" + url.removeprefix("http"), timeout=EVENT_S, cookie=cookie, origin=origin or self.base)
 
     def status(self, url: str) -> int:
         try:
@@ -91,7 +117,7 @@ class Server:
         request = urllib.request.Request(
             self.base + path, method=method, data=None if body is None else json.dumps(body).encode("utf-8"),
             headers={"Authorization": f"token {self.token}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.urlopen(request, timeout=PROCESS_S) as response:  # a kernel started or shut down
             answer = response.read()
         return json.loads(answer) if answer else None
 
@@ -100,8 +126,9 @@ class Kernel:
     """A kernel the server started, and code run in it the way JupyterLab runs a cell: over the server's port.
     With ``notebook`` it is that notebook's kernel, started where the notebook lies, as JupyterLab starts it."""
 
-    def __init__(self, server: Server, notebook: str | None = None, timeout_s: float = 120) -> None:
-        self.server, self.session = server, None
+    def __init__(self, server: Server, notebook: str | None = None, timeout_s: float = PROCESS_S) -> None:
+        """``timeout_s`` is the limit of one ``run``, from the request to the kernel's "idle"."""
+        self.server, self.session, self._limit = server, None, timeout_s
         if notebook is None:
             self.id = server.api("POST", "/api/kernels", {"name": KERNEL})["id"]
         else:
@@ -109,11 +136,12 @@ class Kernel:
                 "path": notebook, "type": "notebook", "name": "", "kernel": {"name": KERNEL}})
             self.id = self.session["kernel"]["id"]
         self.channels = websocket.create_connection(
-            f"ws://127.0.0.1:{server.port}/api/kernels/{self.id}/channels?token={server.token}", timeout=timeout_s)
+            f"ws://127.0.0.1:{server.port}/api/kernels/{self.id}/channels?token={server.token}", timeout=EVENT_S)
 
-    def run(self, code: str) -> dict:
+    def run(self, code: str, limit_s: float | None = None) -> dict:
         """Run ``code``; what it printed, what it wrote to standard error, the HTML it showed, and its error's
-        traceback (None without an error)."""
+        traceback (None without an error). Fails when the run has not ended within ``limit_s`` (the
+        kernel's own limit when not given)."""
         request = uuid.uuid4().hex
         self.channels.send(json.dumps({
             "channel": "shell", "parent_header": {}, "metadata": {},
@@ -123,8 +151,15 @@ class Kernel:
                         "allow_stdin": False, "stop_on_error": True},
         }))
         ran = {"printed": "", "stderr": "", "html": "", "error": None}
-        while True:  # ends on the kernel's own "idle" for this request; each read has the connection's limit
-            message = json.loads(self.channels.recv())
+        # Ends on the kernel's own "idle" for this request. The limit is of the whole run, not of each
+        # message read: a cell that goes on printing sends messages for as long as it runs.
+        deadline = Deadline(self._limit if limit_s is None else limit_s, "the kernel's \"idle\" for the code run")
+        while True:
+            self.channels.settimeout(deadline.left())
+            try:
+                message = json.loads(self.channels.recv())
+            except websocket.WebSocketTimeoutException:
+                raise deadline.missed() from None
             if message.get("parent_header", {}).get("msg_id") != request:
                 continue
             kind, content = message["msg_type"], message["content"]
@@ -158,25 +193,21 @@ def jupyterlab(directory, without: tuple = ()):
     process = subprocess.Popen([str(LAUNCHER), "--no-browser", "--port", str(port)], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     # As in test_notebooks_launcher: the address line and then the extension's line that the server listens
-    # are awaited on the server's own output; after 60 s without them the server is ended and the test fails.
-    limit = threading.Timer(60, process.terminate)
-    limit.start()
+    # are awaited on the server's own output; without them within the limit the server is ended, its output
+    # ends, and the test fails. The limit is for the start: the server then runs for as long as the tests take.
     address, listens, lines = None, False, []
     try:
-        for line in process.stdout:
-            lines.append(line)
-            address = address or re.search(r"http://127\.0\.0\.1:%d/lab\?token=(\w+)" % port, line)
-            if f"{LISTENING} {port}" in line:
-                listens = True
-                break
+        with ended_after(process, PROCESS_S):
+            for line in process.stdout:
+                lines.append(line)
+                address = address or re.search(r"http://127\.0\.0\.1:%d/lab\?token=(\w+)" % port, line)
+                if f"{LISTENING} {port}" in line:
+                    listens = True
+                    break
         assert address and listens, "JupyterLab did not start:\n" + "".join(lines)
-        limit.cancel()  # the limit was for the start: the server now runs for as long as the tests take
-        threading.Thread(target=lambda: lines.extend(process.stdout), daemon=True).start()
-        yield Server(port, address.group(1))
+        yield Server(port, address.group(1), Output(lines, process.stdout))
     finally:
-        limit.cancel()
-        process.terminate()
-        process.wait(timeout=30)
+        end(process, PROCESS_S)  # it shuts its kernels down first
 
 
 @pytest.fixture(scope="module")
@@ -200,8 +231,9 @@ def _closed_with(connection) -> tuple[int, str]:
     return int.from_bytes(data[:2], "big"), data[2:].decode("utf-8")
 
 
-def _read(sound: BrowserSound, timeout: float = 30):
-    """One read of the sound, bounded: the read blocks until a frame is there or the sound ends."""
+def _read(sound, timeout: float = EVENT_S):
+    """One read of a browser's sound (``Sound``), bounded: the read blocks until a frame is there or the
+    sound ends. The frame (``voice.microphone.Frame``: its samples first), or None at the end."""
     got = []
     reader = threading.Thread(target=lambda: got.append(sound.read()), daemon=True)
     reader.start()
@@ -242,7 +274,7 @@ def test_the_server_passes_on_nothing_without_its_cookie_the_pages_token_or_one_
     page.on("command", got.append)
     action = "do?action=command&text=grab%20the%20blue%20one"
     # Not signed in: the server sends the browser to its login page and does not ask the page.
-    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=EVENT_S)
     connection.request("GET", f"/{RELAY_ROUTE}/{page.port}/{page.token}/{action}")
     answer = connection.getresponse()
     assert answer.status == 302 and answer.headers["Location"].startswith("/login"), answer.status
@@ -268,10 +300,13 @@ def test_when_the_browser_goes_the_server_ends_its_connection_to_the_page(server
     def the_page(listener: socket.socket) -> None:
         asked, _ = listener.accept()
         with asked:
-            asked.settimeout(30)
+            asked.settimeout(EVENT_S)
+            reader = asked.makefile("rb")
             request = b""
-            while not request.endswith(b"\r\n\r\n"):
-                request += asked.recv(4096)
+            for line in reader:  # the request's head, to its empty line; ends too when the server closes its end
+                request += line
+                if line == b"\r\n":
+                    break
             seen["request"] = request
             asked.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\nthe first piece")
             seen["after the browser went"] = asked.recv(4096)  # one bounded read: nothing, once the server closed its end
@@ -279,13 +314,13 @@ def test_when_the_browser_goes_the_server_ends_its_connection_to_the_page(server
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
-        listener.settimeout(30)
+        listener.settimeout(EVENT_S)
         page = threading.Thread(target=the_page, args=(listener,), daemon=True)
         page.start()
         stream = server.get(server.relay(listener.getsockname()[1], "a-token", "picture"))
         assert stream.read(len(b"the first piece")) == b"the first piece"
         stream.close()  # the browser's tab is closed
-        page.join(60)
+        page.join(PROCESS_S)  # the page's thread: each of its reads has its own limit
     assert seen["request"].startswith(b"GET /a-token/picture HTTP/1.0\r\n")
     assert seen.get("after the browser went") == b"", seen
 
@@ -306,6 +341,18 @@ def test_a_kernel_of_the_server_knows_the_relay_and_its_pages_picture_arrives_th
             assert _next_frame(stream) == b"\xff\xd8 the picture of the kernel"
     finally:
         kernel.close()
+
+
+def test_a_cell_that_prints_without_end_ends_the_test_at_the_runs_limit(server):
+    """The kernel sends a message for every line the cell prints, so every read of the run returns at
+    once. The run's limit is of the run as a whole (``limits``, 2026-12-16)."""
+    kernel = Kernel(server)
+    try:
+        assert kernel.run("print('ready')")["printed"] == "ready\n"  # the kernel has started
+        with pytest.raises(TimeoutError, match="^the kernel's \"idle\" for the code run: not within 0.5 s$"):
+            kernel.run("import time\nwhile True:\n    print('still here', flush=True)\n    time.sleep(0.01)", limit_s=0.5)
+    finally:
+        kernel.close()  # the server ends the kernel, and with it the cell
 
 
 def test_jupyterlabs_page_carries_the_element_and_the_base_address_the_outputs_script_reads(server):
@@ -362,7 +409,7 @@ def test_with_a_relay_the_outputs_script_chooses_the_servers_address_in_jupyterl
         # Its address is the sound's on the relay, with the listener's sample rate and samples per frame.
         hidden = ("onload=\"if(document.getElementById('jupyter-config-data'))this.nextElementSibling.style.display=''\">"
                   '<span style="display:none"><button data-so101="microphone" '
-                  f'data-rest="{page.relayed}/sound?rate={RATE}&amp;samples={SAMPLES}" ')
+                  f'data-page="{page.relayed}" data-sound="/sound?rate={RATE}&amp;samples={SAMPLES}" ')
         assert shown.count(hidden) == 1 and shown.count("data-so101=\"microphone\"") == 1
         assert f">{html.escape(MICROPHONE_IDLE)}</button>" in shown
         assert f'data-idle="{html.escape(MICROPHONE_IDLE)}" data-busy="{html.escape(MICROPHONE_BUSY)}"' in shown
@@ -371,7 +418,10 @@ def test_with_a_relay_the_outputs_script_chooses_the_servers_address_in_jupyterl
         for piece in ("navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,"
                       "noiseSuppression:true,autoGainControl:true}})",
                       f"new AC({{sampleRate:{RATE}}})", f"new Int16Array({SAMPLES})", "context.resume()",
-                      "baseUrl+b.dataset.rest", "new WebSocket(u.href)", "socket.send(m.data)"):
+                      "baseUrl+b.dataset.page", "new window.URL(base+b.dataset.sound,location.href)",
+                      "new WebSocket(u.href)", "socket.send(m.data)",
+                      # A failure in the browser is told to the demo's page, through the relay as well.
+                      "new Image().src=base+'/do?action=microphone_failed&text='+encodeURIComponent(why)"):
             assert piece in script, piece
         assert "RATE" not in script and "SAMPLES" not in script and "127.0.0.1" not in script
     finally:
@@ -386,6 +436,45 @@ def _frame(number: int) -> bytes:
     return bytes([number]) * (SAMPLES * 2)
 
 
+class Sound:
+    """What one browser sends, read where the demo's listener reads: a microphone of its own
+    (``BrowserMicrophone``), so that a test reads each connection's frames by themselves."""
+
+    def __init__(self, rate: int, samples: int) -> None:
+        self.rate, self.samples = rate, samples
+        self._microphone = BrowserMicrophone(rate, samples)
+        self.sender = self._microphone.sender(rate, samples)
+        self._ended = threading.Event()
+        self.sender.when_ended(self._microphone.end)  # a read returns None once the sending has ended
+        self.sender.when_ended(self._ended.set)
+
+    def read(self):
+        """The next frame, or None once the browser's sending has ended."""
+        return self._microphone.read()
+
+    def ends(self, timeout: float = EVENT_S) -> bool:
+        """Whether the browser's sending has ended: one wait for the sender's own end, with a limit.
+        (Until 2026-12-16 the tests read frames until there were none; with a browser that went on
+        sending, that loop had no end: ``limits``.)"""
+        return self._ended.wait(timeout)
+
+    def end(self) -> None:
+        """As the listener ends a sender: another browser takes over, the view closes, or the stop."""
+        self.sender.end()
+
+    @property
+    def ended(self) -> bool:
+        return self.sender.ended
+
+    @property
+    def frames(self) -> int:
+        return self.sender.frames
+
+    @property
+    def breaks(self) -> int:
+        return self.sender.breaks
+
+
 class Sounds(list):
     """The sounds a page was given by browsers, as the demo's listener gives them: one per connection."""
 
@@ -396,14 +485,14 @@ class Sounds(list):
     def take(self, rate: int, samples: int):
         if (rate, samples) != (RATE, SAMPLES):
             return None
-        self.append(BrowserSound(rate, samples))
+        self.append(Sound(rate, samples))
         self._taken.put(self[-1])
-        return self[-1]
+        return self[-1].sender
 
-    def next(self) -> BrowserSound:
+    def next(self) -> Sound:
         """The sound of the connection a browser has just opened. The WebSocket stands before the server
         has asked the page: this waits, bounded, for the page's own call."""
-        return self._taken.get(timeout=30)
+        return self._taken.get(timeout=EVENT_S)
 
 
 @pytest.fixture
@@ -419,15 +508,21 @@ def test_a_browsers_sound_arrives_through_the_servers_port_frame_by_frame_and_en
         browser.send_binary(_frame(1))
         # The first frame is read before the second is sent: the server passes each on as it comes.
         sound = sounds.next()
-        assert _read(sound)[:2] == (_frame(1), None)
+        assert _read(sound)[::2] == (_frame(1), None)  # the samples, and no break before them
         # Frames in pieces, and several in one message: the sound is one run of samples, cut by the reader.
         browser.send_binary(_frame(2)[:100])
         browser.send_binary(_frame(2)[100:] + _frame(3) + _frame(4))
-        assert [_read(sound)[:2] for _ in range(3)] == [(_frame(number), None) for number in (2, 3, 4)]
+        assert [_read(sound)[::2] for _ in range(3)] == [(_frame(number), None) for number in (2, 3, 4)]
         assert (sound.frames, sound.breaks) == (4, 0) and len(sounds) == 1
     finally:
         browser.close()  # the tab is closed, or the button pressed again
     assert _read(sound) is None and sound.ended  # the demo's listener learns it: its read returns
+    # The server's terminal holds the beginning and the end of the browser's sound: what a browser did
+    # is written nowhere else on the kernel's machine (2026-12-16: a microphone that "did not work"
+    # had left no line to read). Three messages carried the four frames.
+    began = server.output.said(f"A browser's microphone is passed on to the demo page on port {page.port} ")
+    assert f"(rate={RATE}&samples={SAMPLES})" in began and page.token not in began
+    assert "after 3 messages (WebSocket close 1000 " in server.output.said("A browser's microphone has ended")
 
 
 def test_when_the_demo_no_longer_reads_a_browsers_sound_the_browser_is_told_and_its_connection_closed(server, page, sounds):
@@ -436,18 +531,18 @@ def test_when_the_demo_no_longer_reads_a_browsers_sound_the_browser_is_told_and_
         browser.send_binary(_frame(1))
         sound = sounds.next()
         assert _read(sound)[0] == _frame(1)
-        sound.end()  # as the listener ends it: another browser's sound is read, or the stop
+        sound.end()  # as the listener ends it: another browser takes over, or the stop
         assert _closed_with(browser) == (1000, NO_LONGER_READ)
     finally:
         browser.close()
     # The same when the page ends its sounds (the view closed) or is closed itself.
-    for end in (page.end_sounds, page.close):
+    for ends_its_sounds in (page.end_sounds, page.close):
         browser = server.socket(server.of(page, SOUND))
         try:
             browser.send_binary(_frame(2))
             sound = sounds.next()
             assert _read(sound)[0] == _frame(2)
-            end()
+            ends_its_sounds()
             assert _closed_with(browser) == (1000, NO_LONGER_READ) and sound.ended
         finally:
             browser.close()
@@ -467,13 +562,18 @@ def test_no_sound_is_passed_on_without_the_servers_cookie_from_another_sites_pag
     # WebSocket stands and is closed with what to do.
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))
+        unused = closed.getsockname()[1]
         for nowhere in (server.relay(page.port, "not-the-token", SOUND),
-                        server.relay(closed.getsockname()[1], page.token, SOUND),
+                        server.relay(unused, page.token, SOUND),
                         server.of(page, "sound")):
             browser = server.socket(nowhere)
             assert _closed_with(browser) == (1011, NO_PAGE), nowhere
             browser.close()
     assert sounds == []
+    # Each of them is in the server's terminal, without the page's token.
+    refused = server.output.said(f"A browser's microphone is refused by the demo page on port {page.port}: 404")
+    nobody = server.output.said(f"A browser's microphone finds no demo page on port {unused}: ")
+    assert page.token not in refused + nobody and "not-the-token" not in refused + nobody
     # Sound in other frames than the listener's: the page's own refusal, in its words.
     browser = server.socket(server.of(page, "sound?rate=48000&samples=960"))
     assert _closed_with(browser) == (1011, "The demo does not listen for sound of 960 samples at 48000 Hz.")
@@ -545,14 +645,15 @@ def test_a_sentence_spoken_into_a_browser_reaches_the_listener_through_the_serve
         try:
             # The session's own wait for a command's end: it is asked for one when the listener has
             # found the sentence's end in the sound and "Gemma" has answered.
-            assert session.wait_results(1, 60)
+            assert session.wait_results(1, SPOKEN_S)
             assert session.voice.source == "browser"  # read while the browser sends
         finally:
             speaker.stop()
             browser.close()
         assert speaker.error is None, speaker.error
         assert session.results[0]["cube"] == "green" and session.results[0]["in_bin_at_end"]
-        assert "listening to the browser's microphone; say a command" in [text for text, kind in session.transcript if kind == "note"]
+        # The picture's transcript had said how to turn the browser's microphone on.
+        assert SAYS_LISTENING["browser"] in [text for text, kind in session.transcript if kind == "note"]
         # What "Gemma" was asked about holds the sentence: at least a second of sound (the sentence is
         # 1.5 s), louder than the quiet a stand-in microphone delivers.
         heard = gemma.sounds[0]

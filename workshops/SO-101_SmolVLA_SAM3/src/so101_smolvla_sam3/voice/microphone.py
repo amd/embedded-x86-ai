@@ -35,13 +35,14 @@ ends by itself (``client.GemmaClient``). The parameters are the
 microphone read blocks on sound, the request thread blocks on the buffer's
 condition.
 
-Whose microphone. The Listener reads one sound at a time. By default that is
-this machine's microphone (``MachineMicrophone``). A person whose browser runs
-on another computer is not heard by it (2026-12-16), so a browser can send its
-own microphone's sound (``BrowserSound``, filled by the demo's page): while it
-does, this machine's microphone is closed, and it is opened again when the
-browser's sound ends. Both are frames of 20 ms at the sample rate of the
-settings, and everything after the read is the same code for both.
+Whose microphone. The Listener reads one microphone from its start to its
+stop. That is this machine's (``MachineMicrophone``), or, where the notebooks'
+server passes a browser's sound on, the microphone of the browser that shows
+the live view (``BrowserMicrophone``): a person whose browser runs on another
+computer is not heard by this machine (2026-12-16). Which of the two is
+decided once, when the listening starts (``DemoStack.listen``). Both give
+frames of 20 ms at the sample rate of the settings, and everything after the
+read is the same code for both.
 
 This is the listening of ``~/GitHub/voice_intent`` (``gemma_robot_voice.py``
 and ``continuous.py`` at its commit ``4161915``), taken over on 2026-11-27 on
@@ -60,7 +61,7 @@ import threading
 import time
 from array import array
 from collections import deque
-from typing import Callable
+from typing import Callable, NamedTuple
 
 import numpy as np
 from scipy.signal import lfilter, lfilter_zi
@@ -311,6 +312,15 @@ LATE_S = 1.0  # a frame this far behind its place on the sample clock: the sound
 LEAD_S = 0.25  # or this far ahead of it
 
 
+class Frame(NamedTuple):
+    """One frame of 20 ms as the microphone thread reads it."""
+
+    pcm: bytes
+    time: float  # the monotonic second at which the frame ended
+    broke: str | None = None  # why sound was lost before this frame, when some was
+    begins: bool = False  # a sound begins with this frame: it continues nothing
+
+
 class MachineMicrophone:
     """This machine's own microphone, one frame per read."""
 
@@ -334,13 +344,12 @@ class MachineMicrophone:
         stream.__enter__()
         self._stream = stream
 
-    def read(self) -> tuple[bytes, str | None, float] | None:
-        """The next frame, why the sound broke before it (or None) and the frame's time; None once
-        ``end`` was called. Blocks on sound: for one frame at most."""
+    def read(self) -> Frame | None:
+        """The next frame; None once ``end`` was called. Blocks on sound: for one frame at most."""
         if self._ended.is_set():
             return None
         buffer, overflow = self._stream.read(self.samples)
-        return bytes(buffer), ("the microphone's buffer overflowed" if overflow else None), time.monotonic()
+        return Frame(bytes(buffer), time.monotonic(), "the microphone's buffer overflowed" if overflow else None)
 
     def end(self) -> None:
         self._ended.set()
@@ -351,16 +360,31 @@ class MachineMicrophone:
             self._stream = None
 
 
-class BrowserSound:
-    """A browser's microphone: frames that the demo's page writes and the microphone thread reads.
+class BrowserMicrophone:
+    """The microphone of the browser that shows the live view, in place of this machine's.
 
-    Between the two is a ring of ``RING_S`` seconds, fixed in size. ``put`` never waits for the
-    reader: when the ring is full, what it holds is dropped and the sound starts again with the
-    new frame, as after a device's overflow. ``read`` blocks on the ring's condition.
+    A listener reads one microphone from its start to its stop: this one where the notebooks'
+    server passes a browser's sound on (``DemoStack.listen``). There the person sits at the
+    browser, which may run on another computer, where this machine's microphone does not hear
+    them (2026-12-16). Nothing changes over between two microphones while the listener runs.
+
+    The browser sends when its user has pressed the live view's button (``sender``), and stops
+    when the button is pressed again or the page is closed. Between two senders the read blocks:
+    no frame arrives, and the picture's voice meter says that the microphone is off. One sender
+    at a time: a second one (another tab, the page loaded again) ends the first, and the frames
+    the first had sent are dropped.
+
+    Everything here is under one condition: who the sender is, the frames that wait, the sample
+    clock and the end. A frame is taken from the sender of that moment or not at all, so the
+    frames of two browsers never mix, whichever thread runs first.
+
+    Between the sender and the microphone thread is a ring of ``RING_S`` seconds, fixed in size.
+    ``BrowserSender.put`` never waits for the reader: when the ring is full, what it holds is
+    dropped and the sound starts again with the new frame, as after a device's overflow.
 
     A frame's time is its place on the sample clock, not its arrival: the frames come through a
     connection that delivers them in bursts, and the windows cut from them are measured by these
-    times. The clock starts at the first frame's arrival and advances by one frame per frame. A
+    times. The clock starts at a sender's first frame and advances by one frame per frame. A
     frame that arrives more than ``LATE_S`` after its place (the connection stood still, or the
     browser stopped capturing for a while) or more than ``LEAD_S`` before it (the clock had been
     started on a late frame) means that the sound did not follow its clock: it is marked as a
@@ -368,65 +392,127 @@ class BrowserSound:
     """
 
     name = "the browser's microphone"
-    label = "browser"
+    label = "browser"  # what the picture adds to the voice meter's line
 
     def __init__(self, rate: int, samples: int, clock: Callable[[], float] = time.monotonic) -> None:
         self.rate, self.samples = rate, samples
         self.frame_bytes, self.frame_s = samples * 2, samples / rate
-        self._ring: deque = deque()  # (frame, why the sound broke before it or None, its time)
+        self._ring: deque[Frame] = deque()
         self._room = max(1, round(RING_S / self.frame_s))
         self._changed = threading.Condition()
         self._clock = clock
-        self._next: float | None = None  # the sample clock: the next frame's time
+        self._sender: BrowserSender | None = None  # who sends now
+        self._next: float | None = None  # the sample clock: the next frame's time; None before a sender's first frame
         self._ended = False
-        self._on_end: Callable[[], None] | None = None
-        self.frames = 0  # frames put
-        self.breaks = 0  # of them, marked as a break
 
-    def put(self, frame: bytes) -> None:
-        """One frame from the browser. After ``end`` it is dropped."""
-        now = self._clock()
+    def sender(self, rate: int, samples: int) -> "BrowserSender | None":
+        """A browser begins to send, ``samples`` to a frame at ``rate``: what it writes its frames
+        into. The sender before it is ended. None when these are not this microphone's frames, or
+        the microphone has ended."""
+        if (rate, samples) != (self.rate, self.samples):
+            return None
+        with self._changed:
+            if self._ended:
+                return None
+            before, new = self._sender, BrowserSender(self)
+            self._sender = new
+            self._ring.clear()  # what the sender before it sent is not this one's sound
+            self._next = None
+        if before is not None:
+            before.end()
+        return new
+
+    @property
+    def sending(self) -> bool:
+        """Whether a browser sends now."""
+        with self._changed:
+            return self._sender is not None
+
+    def open(self) -> None:
+        """Nothing to open: the sound comes when a browser sends it."""
+
+    def read(self) -> Frame | None:
+        """The next frame; None once the microphone has ended. Blocks until a browser has sent a
+        frame, for as long as none sends, or until the end."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._ring or self._ended)
+            return None if self._ended else self._ring.popleft()
+
+    def end(self) -> None:
+        """The listener stops: no more frames are read, and the sender is ended. A second call does nothing."""
         with self._changed:
             if self._ended:
                 return
-            broke = None
-            if self._next is None:
+            self._ended = True
+            sender, self._sender = self._sender, None
+            self._ring.clear()
+            self._changed.notify_all()
+        if sender is not None:
+            sender.end()
+
+    def close(self) -> None:
+        self.end()
+
+    # -- for its senders, each under the condition ---------------------------------------------
+
+    def _put(self, sender: "BrowserSender", pcm: bytes) -> bool:
+        """One frame of ``sender``; False when it is not the one that sends now (its frame is dropped)."""
+        now = self._clock()
+        with self._changed:
+            if self._sender is not sender:
+                return False
+            begins, broke = self._next is None, None
+            if begins:
                 self._next = now
             elif now - self._next > LATE_S:
                 broke = f"a frame of the browser's microphone came {now - self._next:.2f} s after its time"
             elif self._next - now > LEAD_S:
                 broke = f"a frame of the browser's microphone came {self._next - now:.2f} s before its time"
             if len(self._ring) >= self._room:
+                # The frames that waited are dropped. Had the sender's first one been among them,
+                # this one begins the sound in its place.
+                begins = begins or any(frame.begins for frame in self._ring)
                 self._ring.clear()
                 broke = f"the browser's microphone was not read for {RING_S:.0f} s"
             if broke is not None:
                 self._next = now
-                self.breaks += 1
-            self._ring.append((frame, broke, self._next))
+                sender.breaks += 1
+            self._ring.append(Frame(pcm, self._next, broke, begins))
             self._next += self.frame_s
-            self.frames += 1
+            sender.frames += 1
             self._changed.notify()
+            return True
 
-    def open(self) -> None:
-        """The reader turns to this sound: it begins here. The browser already sends; frames that
-        arrived while the reader was still closing the microphone it read until now are dropped,
-        and the sample clock starts with the next frame. So every time of this sound is later
-        than the times of the sound before it."""
+    def _left(self, sender: "BrowserSender") -> None:
+        """``sender`` has ended: nobody sends, unless another has taken over already."""
         with self._changed:
-            self._ring.clear()
-            self._next = None
+            if self._sender is sender:
+                self._sender = None
 
-    def read(self) -> tuple[bytes, str | None, float] | None:
-        """The next frame, why the sound broke before it (or None) and the frame's time; None once
-        the sound has ended. Blocks until a frame is there or the sound ends."""
-        with self._changed:
-            self._changed.wait_for(lambda: self._ring or self._ended)
-            return None if self._ended else self._ring.popleft()
+
+class BrowserSender:
+    """One browser while it sends its microphone's sound: from the press of the live view's button
+    to its second press, the end of the connection, or the moment another browser takes over."""
+
+    def __init__(self, microphone: BrowserMicrophone) -> None:
+        self._microphone = microphone
+        self.frame_bytes = microphone.frame_bytes
+        self._state = threading.Lock()
+        self._ended = False
+        self._on_end: list[Callable[[], None]] = []
+        self.frames = 0  # frames taken from it
+        self.breaks = 0  # of them, marked as a break
+
+    def put(self, frame: bytes) -> None:
+        """One frame from the browser. After the end, or once another browser sends, it is dropped."""
+        self._microphone._put(self, frame)
 
     def when_ended(self, call: Callable[[], None]) -> None:
-        """``call()`` runs once when the sound ends, on the thread that ends it; at once if it has."""
-        with self._changed:
-            ended, self._on_end = self._ended, None if self._ended else call
+        """``call()`` runs once when this sender ends, on the thread that ends it; at once if it has."""
+        with self._state:
+            ended = self._ended
+            if not ended:
+                self._on_end.append(call)
         if ended:
             call()
 
@@ -435,41 +521,42 @@ class BrowserSound:
         return self._ended
 
     def end(self) -> None:
-        """No more frames: by the browser (its connection closed) or by the Listener (another
-        sound is read, or the stop). A second call does nothing."""
-        with self._changed:
+        """No more frames: by the browser (its connection closed), by another browser that takes
+        over, by the view that closes, or by the listener's stop. A second call does nothing."""
+        with self._state:
             if self._ended:
                 return
             self._ended = True
-            call, self._on_end = self._on_end, None
-            self._changed.notify_all()
-        if call is not None:
+            calls, self._on_end = self._on_end, []
+        self._microphone._left(self)
+        for call in calls:
             call()
-
-    def close(self) -> None:
-        self.end()
 
 
 class Listener:
-    """The microphone thread and the request thread that feed Gemma through ``client``."""
+    """The microphone thread and the request thread that feed Gemma through ``client``.
 
-    def __init__(self, client: GemmaClient, *, device=None, settings: Settings | None = None) -> None:
+    It reads one microphone from ``start`` to ``stop``: this machine's (``MachineMicrophone``), or
+    with ``browser=True`` the one of the browser that shows the live view (``BrowserMicrophone``,
+    as ``sound``)."""
+
+    def __init__(
+        self, client: GemmaClient, *, device=None, settings: Settings | None = None, browser: bool = False,
+    ) -> None:
         self.client = client
         self.settings = settings or load_settings()
         listening = self.settings.listening
         self.device = device if device is not None else listening.get("mic_device")
-        self.opened = threading.Event()  # set once a microphone streams, or once ``error`` is set
-        self.error: str | None = None  # why the sound asked for last could not be opened
+        self.opened = threading.Event()  # set once the microphone streams, or once ``error`` is set
+        self.error: str | None = None  # why the microphone could not be opened
         self.overflows = 0  # breaks in the sound: a device's overflow, or a browser's sound off its clock
         self.transcribing = False
         self._stop = threading.Event()
         rate, window_s = int(listening["sample_rate"]), float(listening["window_s"])
         self.rate, self.samples = rate, rate * FRAME_MS // 1000
-        # What the microphone thread reads now, and what it is to read next in place of this
-        # machine's microphone: a browser's sound (``hear``). Both under one condition.
-        self._switch = threading.Condition()
-        self._sound = None
-        self._wanted = None
+        self.sound = (
+            BrowserMicrophone(rate, self.samples) if browser else MachineMicrophone(rate, self.samples, self.device)
+        )
         # The newest sound, and what of it no window held yet. It cuts each window at the
         # speaker's last pause, with the voice detector's word on every frame, and knows what it
         # held back. More than the window is kept: a sentence that goes on after a window's cut
@@ -490,7 +577,6 @@ class Listener:
     def start(
         self, on_command: Callable[[ParsedCommand], None] | None = None, on_level=None, on_busy=None,
         on_call: Callable[[ParsedCommand, float], None] | None = None,
-        on_microphone: Callable[[object, str | None], None] | None = None,
     ) -> "Listener":
         """Begin listening. A command that is delivered is reported twice, each once: ``on_call``
         receives the call (command, object, place) the moment Gemma has written it, with the seconds
@@ -498,15 +584,11 @@ class Listener:
         ``on_command`` receives the whole answer, words included, when it is complete. (A pick
         command that waited for the rest of its sentence in vain is reported by ``on_call`` alone.)
         ``on_level`` gets the frame level in 0..1 and whether the frame counted as speech;
-        ``on_busy`` whether a request is under way; ``on_microphone`` the sound that is read from
-        now on (``MachineMicrophone`` or ``BrowserSound``) and None, or the sound that could not be
-        opened and why: at the start and at every change."""
+        ``on_busy`` whether a request is under way."""
         requester = threading.Thread(
             target=self._request, args=(on_command, on_busy, on_call), daemon=True, name="gemma-audio",
         )
-        microphone = threading.Thread(
-            target=self._listen, args=(on_level, on_microphone), daemon=True, name="microphone",
-        )
+        microphone = threading.Thread(target=self._listen, args=(on_level,), daemon=True, name="microphone")
         self._threads = [requester, microphone]
         requester.start()
         microphone.start()
@@ -516,39 +598,10 @@ class Listener:
         """Return when the microphone thread ends, by ``stop`` or by itself."""
         self._threads[1].join(timeout)
 
-    def hear(self, sound: BrowserSound) -> None:
-        """Read ``sound`` from now on, in place of what is read now, which is ended (this machine's
-        microphone is closed for as long). When ``sound`` ends, this machine's microphone is read
-        again. A sound asked for before, and not yet read, is ended unread."""
-        with self._switch:
-            if self._stop.is_set():
-                ended = (sound,)
-            else:
-                ended, self._wanted = (self._wanted, self._sound), sound
-                self._switch.notify_all()
-        for other in ended:
-            if other is not None:
-                other.end()
-
-    def browser_sound(self, rate: int, samples: int) -> BrowserSound | None:
-        """A browser begins to send its microphone's sound, ``samples`` to a frame at ``rate``: the
-        sound to write the frames into, read from now on. None when these are not the listener's
-        frames, or it has stopped."""
-        if (rate, samples) != (self.rate, self.samples) or self._stop.is_set():
-            return None
-        sound = BrowserSound(rate, samples)
-        self.hear(sound)
-        return sound
-
     def stop(self) -> None:
         """End both threads and wait for them."""
         self._stop.set()
-        with self._switch:
-            sounds = (self._sound, self._wanted)
-            self._switch.notify_all()
-        for sound in sounds:
-            if sound is not None:
-                sound.end()  # the microphone thread's read returns
+        self.sound.end()  # the microphone thread's read returns
         self.audio.close()  # ends the request thread's wait for speech
         for thread in self._threads:
             thread.join(timeout=5.0)
@@ -610,79 +663,47 @@ class Listener:
             if delivered and on_command is not None:
                 on_command(command)
 
-    def _listen(self, on_level, on_microphone) -> None:
-        """The microphone thread: one sound after the other, until the stop. This machine's
-        microphone first, and again after every browser's sound; a browser's sound when one is
-        asked for (``hear``)."""
+    def _listen(self, on_level) -> None:
+        """The microphone thread: opens the microphone, reads it until the stop, closes it."""
         listening = self.settings.listening
-        threshold = float(listening["min_dbfs"])
-        offset, vad = OffsetRemover(), None
-        sound, first = MachineMicrophone(self.rate, self.samples, self.device), True
-        while True:
-            with self._switch:
-                if self._stop.is_set():
-                    return
-                self._sound = sound
-            try:
-                vad = vad or Silero(float(listening["vad_threshold"]))
-                sound.open()
-            except Exception as exc:
-                self.error = str(exc)
-                logger.error("The microphone or the voice activity detection could not be opened: %s", exc)
-                sound.end()
-            else:
-                self.error = None
+        sound = self.sound
+        try:
+            vad = Silero(float(listening["vad_threshold"]))
+            sound.open()
+        except Exception as exc:
+            self.error = str(exc)
+            logger.error("The microphone or the voice activity detection could not be opened: %s", exc)
             self.opened.set()
-            if on_microphone is not None:
-                on_microphone(sound, self.error)
-            if self.error is None:
-                try:
-                    self._read(sound, vad, offset, threshold, on_level, continues=first)
-                finally:
-                    sound.close()
-            first = False
-            with self._switch:
-                self._sound = None
-                if self.error is not None:
-                    # Nothing to read: blocks until a browser sends its microphone's sound, or the stop.
-                    self._switch.wait_for(lambda: self._wanted is not None or self._stop.is_set())
-                if self._stop.is_set():
-                    return
-                sound, self._wanted = self._wanted or MachineMicrophone(self.rate, self.samples, self.device), None
+            return
+        self.opened.set()
+        try:
+            self._read(sound, vad, OffsetRemover(), float(listening["min_dbfs"]), on_level)
+        finally:
+            sound.close()
 
-    def _read(self, sound, vad, offset, threshold: float, on_level, continues: bool) -> None:
-        """Frame by frame, until ``sound`` ends or the stop. ``continues``: False for a sound that
-        is read in place of another one."""
+    def _read(self, sound, vad, offset, threshold: float, on_level) -> None:
+        """Frame by frame, until ``sound`` ends or the stop."""
         rate = self.rate
         while not self._stop.is_set():
             frame = sound.read()  # blocks on sound
             if frame is None:
                 return
-            buffer, broke, now = frame
-            if not continues:
-                # Another microphone's sound does not continue the one before it: what was
-                # collected is dropped, and an answer about it is not acted on. The break is put
-                # where this sound begins, at the start of its first frame. (Put at the moment
-                # this thread turned to the sound, it lay after a browser's first frames, and the
-                # answer about a sentence that began in them was not acted on: 2026-12-16,
-                # tests/test_demo_page_relay.py.)
-                continues = True
-                self.audio.reset(now - self.samples / rate)
+            if frame.broke or frame.begins:
+                # The sound before this frame does not continue into it: sound was lost, or
+                # another browser's sound begins. What was collected is dropped, and an answer
+                # about it is not acted on. The break lies where this frame begins, so the frame
+                # itself is kept: a sentence that begins in a browser's first frames is heard
+                # (2026-12-16, tests/test_demo_page_relay.py).
+                if frame.broke:
+                    self.overflows += 1
+                    logger.warning("%s (%d so far); the sound so far is dropped", frame.broke, self.overflows)
+                self.audio.reset(frame.time - self.samples / rate)
                 vad.reset()
                 offset.reset()
-            if broke:
-                # Sound was lost before this frame: what was collected does not continue, and
-                # an answer about it is not acted on.
-                self.overflows += 1
-                logger.warning("%s (%d so far); the sound so far is dropped", broke, self.overflows)
-                self.audio.reset(now)
-                vad.reset()
-                offset.reset()
-                continue
             # The offset comes out first: the level, the detector and Gemma get the sound itself.
-            pcm = offset.feed(buffer)
+            pcm = offset.feed(frame.pcm)
             level = dbfs(pcm)
             qualified = vad.feed(pcm, rate) >= vad.threshold and level >= threshold
             if on_level is not None:
                 on_level(max(0.0, min(1.0, (level + 60) / 60)), qualified)
-            self.audio.feed(pcm, qualified, now)  # wakes the request thread when it waits for speech
+            self.audio.feed(pcm, qualified, frame.time)  # wakes the request thread when it waits for speech

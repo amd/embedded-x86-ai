@@ -15,6 +15,7 @@ import time
 
 import numpy as np
 
+from limits import EVENT_S
 from so101_smolvla_sam3.voice.speech import SyntheticVoice
 
 OFFSET = 1028  # the constant this machine's built-in microphone adds to its samples
@@ -209,4 +210,4 @@ class Speaker:
 
     def stop(self) -> None:
         self._enough.set()
-        self._thread.join(30)
+        self._thread.join(EVENT_S)

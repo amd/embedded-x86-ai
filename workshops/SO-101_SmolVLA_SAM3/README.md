@@ -236,35 +236,53 @@ or Cursor the output asks the kernel's server itself; with the editor
 connected to another machine, the editor has to forward that server's port to
 yours, which was not tried here.
 
-The kernel opens the microphone, so it is the one of the machine the kernel
-runs on; without one, commands are typed. A person at another computer is not
-heard by it (2026-12-16, in the browser of another computer: the typed
-command worked, the spoken one was not heard). For that person the live view
-has, in a JupyterLab page, the button "use this browser's microphone".
-Pressed, it asks the browser for its microphone, with the browser's echo
-cancellation, noise suppression and gain control on; the browser resamples
-the sound to the 16 kHz the demo listens at; and the page sends it, in the
-listener's frames of 20 ms, on a WebSocket to JupyterLab's own server, which
-passes it on to the kernel (`DemoSoundRelay` in
+Whose microphone the demo listens to is decided once, when the live cell
+calls `stack.listen()`, and holds until the stop (`DemoStack.listen` in
+`src/so101_smolvla_sam3/demo.py`). In a kernel of the JupyterLab that
+`notebooks/run_notebooks.sh` starts it is the microphone of the browser that
+shows the live view (`BrowserMicrophone` in
+`src/so101_smolvla_sam3/voice/microphone.py`): the person sits at that
+browser, which may run on another computer, where the microphone of the
+kernel's machine does not hear them (2026-12-16, in the browser of another
+computer: the typed command worked, the spoken one was not heard). In every
+other kernel (VS Code, Cursor, a terminal) it is the microphone of the
+machine the kernel runs on (`MachineMicrophone`); without one, commands are
+typed. The listener reads the one microphone from its start to its stop and
+never changes over to the other.
+
+For the browser's microphone the live view has, in a JupyterLab page, the
+button "use this browser's microphone". Until it is pressed, the voice
+meter's line reads "microphone off: press the button below". Pressed, it
+asks the browser for its microphone, with the browser's echo cancellation,
+noise suppression and gain control on; the browser resamples the sound to
+the 16 kHz the demo listens at; and the page sends it, in the listener's
+frames of 20 ms, on a WebSocket to JupyterLab's own server, which passes it
+on to the kernel (`DemoSoundRelay` in
 `src/so101_smolvla_sam3/notebook_server.py`, for a signed-in user and a page
-of that server only). The demo's listener reads that sound in place of the
-machine's microphone (`BrowserSound` in
-`src/so101_smolvla_sam3/voice/microphone.py`), one microphone at a time, so
-that no sentence reaches Gemma twice, and the voice meter's line ends in
-"(browser)". When the button is pressed again, the view is stopped or the
-browser's connection ends, the listener reads the machine's microphone again.
-A machine without a microphone takes a browser's all the same. A browser
+of that server only). The voice meter's line then ends in "(browser)". The
+button is never disabled: a second press ends the sending, also while the
+start is still under way, and an ended start leaves nothing behind that
+would send. One browser sends at a time: when a second one begins (another
+tab, the page loaded again), the first is ended, so that no sentence reaches
+Gemma twice. A failure in the browser (the user answered the browser's
+question with "no", or the browser has no microphone) stands beside the
+button and in the picture's transcript, and the relay writes each
+connection's start, end and refusal into JupyterLab's terminal. A browser
 gives a page its microphone in a secure context only: `http://localhost`,
 the address of a forwarded port, is one; the machine's name or address with
 `http://` is not. In the notebook page of VS Code or Cursor the button is
 not shown (that page's policy allows an output images only), and a person at
 another computer types. Measured with the real Gemma on the NPU
-(2026-12-16, one run of `tests/test_demo_notebook.py`): the recorded voice's
+(2026-12-16, one run of `tests/test_demo_notebook.py`, before the microphone
+was decided once as described above): the recorded voice's
 "put the green cube in the bin", sent as the button sends it, was heard and
-the green cube ended in the bin. Not measured: how Gemma hears a sentence
-after a browser's noise suppression and gain control; the suite's spoken
-tests send the recorded voice as a microphone delivers it. The notebook names the button
-in section 2 and in a line its live cell prints.
+the green cube ended in the bin. Measured with a stand-in for Gemma
+(2026-12-16, `tests/test_browser_microphone_device.py`): the same sentence,
+played into a sound device of 48 kHz that Firefox 161 and Chromium 158
+capture, reaches the listener through the button without a break in the
+sound, and the green cube ends in the bin. Not measured: how the real Gemma
+hears a sentence after a browser's noise suppression and gain control. The
+notebook names the button in section 2 and in a line its live cell prints.
 
 One thing the demo does and the batch runner does not: a command whose 400
 steps end while the cube is still in the gripper goes on until the
@@ -611,7 +629,7 @@ page's picture and actions the way a browser on another computer does. With
 either error put back, these two files fail, and so does the second run of
 the notebook.
 
-Since 2026-12-16 two test files have a browser in them
+Since 2026-12-16 three test files have a browser in them
 ([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-browsers-microphone)).
 `tests/test_demo_view_in_firefox.py` draws the live view's output in the page
 of the launcher's JupyterLab, in Firefox without a window (driven through
@@ -630,17 +648,41 @@ the ledger it is the Chrome that the Node package puppeteer keeps in its
 cache). It reads the picture's pixels from the page: after each frame the
 demo shows, and after "stop", the picture on the page has to be that frame.
 Chromium, too, never drew the last frame, and drew every other one frame
-late. The button has to send Chromium's stand-in microphone as well. Without
-a browser,
+late. The button has to send Chromium's stand-in microphone as well. In both
+browsers the button is pressed a second time while its start is under way,
+once in each of the three steps the start waits for (the browser's
+microphone, the audio worklet, the audio context): the page then has to
+hold no microphone, to have opened no connection and to have told the demo
+of no failure, read from the page at the moment the step has ended. In
+Firefox a browser that may not use its microphone has to say why beside the
+button and in the picture's transcript.
+`tests/test_browser_microphone_device.py` plays the recorded voice into a
+sound device (a PipeWire loopback that `tests/sound_device.py` makes;
+skipped without PipeWire's programs) that each of the two browsers captures
+at 48 kHz, with the button pressed and the demo's own listener reading:
+the green cube has to end in the bin. Without a browser,
 `tests/test_browser_sound.py` and `tests/test_demo_page_relay.py` send the
 recorded voice the way the button does, to a listener with the real voice
 detector and a stand-in for Gemma, up to the cube in the bin. Not in any
 automated test: the browser's own question whether the page may use the
-microphone, a real microphone, JupyterLab's drawing of a cell's output (the
-tests put the output's HTML into JupyterLab's page), a browser other than
-Firefox and Chromium, and the real Gemma hearing a sentence that a browser
-captured (in the notebook's second run the recorded voice is sent as the
-button sends it, by the test itself).
+microphone, a person's voice at a real microphone, JupyterLab's drawing of a
+cell's output (the tests put the output's HTML into JupyterLab's page), a
+browser other than Firefox and Chromium, and the real Gemma hearing a
+sentence that a browser captured (in the notebook's second run the recorded
+voice is sent as the button sends it, by the test itself).
+
+The waits of these test files have four limits, named in `tests/limits.py`
+and measured on 2026-12-16
+([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-test-run-that-did-not-end)):
+10 s for an event of the machine's own programs (longest measured: 0.44 s),
+20 s for one command to a browser (1.28 s), 20 s for a spoken sentence acted
+on (2.89 s), 60 s for JupyterLab or a kernel started or ended (21.4 s). A
+limit is of the whole wait, also where the wait is a loop of reads: on
+2026-12-16 a test read a browser's sound until its end with a limit on each
+read and none on the loop, and did not end. `tests/test_limits.py` puts a
+sender that never stops, a program that never says the awaited line and a
+page that keeps the browser busy in front of these waits; each has to end at
+its limit. The suite as a whole has no limit per test.
 
 The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
 

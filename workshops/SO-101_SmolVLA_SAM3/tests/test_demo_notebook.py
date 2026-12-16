@@ -46,6 +46,7 @@ from urllib.parse import quote
 
 import pytest
 
+from so101_smolvla_sam3.demo import HOW_TO_SPEAK, LISTENING
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ROUTE
 from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS
 from so101_smolvla_sam3.models import load_models
@@ -191,7 +192,8 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
     assert started.count("Loading weights: ") == 3, started
     live_cell = _code_after(cells, "## 2.")
     live = _printed(live_cell)
-    assert "listening to the microphone" in live, live  # this machine has a microphone: it has to open
+    # This kernel is not one of the notebooks' server: it listens to this machine's microphone, which has to open.
+    assert HOW_TO_SPEAK[""] in live, live
     # What the live cell shows is an ordinary output that points at the demo's own page, and no cell
     # shows a notebook widget: a widget is gone when the notebook is moved into another window.
     shown = "".join(
@@ -322,9 +324,11 @@ def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view
             assert speaker.error is None, speaker.error  # the server took the sound to the end
             spoken = json.loads(ended["printed"].split("SPOKEN ", 1)[1])
             assert spoken["ended"] and spoken["cube"] == "green" and spoken["in_bin_at_end"], spoken
-            # Read from the browser's sound, not from this machine's microphone, and the picture said so.
+            # Read from the browser's sound, not from this machine's microphone; the live cell had printed
+            # how to turn the browser's microphone on, and the picture's transcript had said it.
             assert spoken["source"] == "browser" and spoken["error"] is None, spoken
-            assert "listening to the browser's microphone; say a command" in spoken["notes"], spoken
+            assert HOW_TO_SPEAK["browser"] in live["printed"], live["printed"]
+            assert LISTENING["browser"] in spoken["notes"], spoken
             print(ended["printed"].strip(), f"({speaker.frames} frames of 20 ms sent)")
 
             # "stop everything", as the stop cell's button sends it: the answer comes when all is stopped.

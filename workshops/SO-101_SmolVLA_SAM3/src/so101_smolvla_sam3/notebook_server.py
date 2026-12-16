@@ -106,6 +106,7 @@ class DemoSoundRelay(WebSocketMixin, WebSocketHandler, JupyterHandler):
 
     _page: asyncio.StreamWriter | None = None
     _watch: asyncio.Future | None = None
+    _messages = 0  # binary messages passed on to the page
 
     @ws_authenticated
     async def get(self, port: str, token: str) -> None:
@@ -120,13 +121,19 @@ class DemoSoundRelay(WebSocketMixin, WebSocketHandler, JupyterHandler):
             self._page.write(f"POST /{token}/sound{'?' + query if query else ''} HTTP/1.0\r\n\r\n".encode("ascii"))
             await self._page.drain()
             first = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1").split("\r\n")[0]
-        except (OSError, OverflowError, asyncio.IncompleteReadError):
+        except (OSError, OverflowError, asyncio.IncompleteReadError) as error:
+            self.log.warning("A browser's microphone finds no demo page on port %s: %s", port, error)
             self.close(1011, NO_PAGE)
             return
         _, status, reason = (first.split(" ", 2) + ["", ""])[:3]
         if status != "200":
+            self.log.warning("A browser's microphone is refused by the demo page on port %s: %s %s", port, status, reason)
             self.close(1011, (reason if status == "409" else NO_PAGE).encode("utf-8")[:123].decode("utf-8", "ignore"))
             return
+        # The server's log holds the beginning and the end of every browser's sound: what a browser
+        # did is otherwise written nowhere on this machine (2026-12-16: a microphone that "did not
+        # work" had left no line to read).
+        self.log.info("A browser's microphone is passed on to the demo page on port %s (%s)", port, query)
         self._watch = asyncio.ensure_future(self._until_the_page_ends(reader))
 
     async def _until_the_page_ends(self, reader: asyncio.StreamReader) -> None:
@@ -146,6 +153,7 @@ class DemoSoundRelay(WebSocketMixin, WebSocketHandler, JupyterHandler):
             self.close(1011, NO_LONGER_READ)
             return
         page.write(message)
+        self._messages += 1
 
     def on_close(self) -> None:
         """The browser's side ended (or this one closed it): the page's request ends with it."""
@@ -153,6 +161,10 @@ class DemoSoundRelay(WebSocketMixin, WebSocketHandler, JupyterHandler):
             self._watch.cancel()
         if self._page is not None:
             self._page.close()
+            self.log.info(
+                "A browser's microphone has ended after %d messages (WebSocket close %s %s)",
+                self._messages, self.close_code, self.close_reason or "",
+            )
 
 
 def _load_jupyter_server_extension(serverapp) -> None:

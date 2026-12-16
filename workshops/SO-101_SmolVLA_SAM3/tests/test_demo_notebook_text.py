@@ -11,6 +11,8 @@
   for each. The README's table is where a stage is named; the notebook and the diagram follow it.
 - Every number of seconds in its section "## Timing" is a figure of TESTING_LEDGER.md, rounded to a tenth, or
   follows from such figures and the code's step counts.
+- Section 2 says where the live view prints its example commands, and the command it quotes itself is one
+  of them (demo_view.EXAMPLE_COMMANDS).
 - Three words stay apart through the whole notebook: a command is what the user says or types, the robot
   command is what Gemma generates from it, and a pick is the arm's run.
 """
@@ -21,6 +23,7 @@ import re
 from pathlib import Path
 
 from so101_smolvla_sam3.demo import GIVE_UP_AFTER
+from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS
 from so101_smolvla_sam3.pick_place import DEFAULT_STEPS_PER_PICK
 
 WORKSHOP = Path(__file__).resolve().parents[1]
@@ -164,3 +167,11 @@ def test_the_whole_notebook_keeps_the_three_words_apart():
     for arms_run in (r"commands? (runs?|takes?|continues?|ends?|is abandoned)", r"current command",
                      r"command it (derived|generated|returned)", r"returns the command"):
         assert not re.search(arms_run, bare), arms_run
+
+
+def test_section_2_says_where_the_example_commands_are_printed_and_quotes_one_of_them():
+    section = next(cell for cell in _markdown() if cell.startswith("## 2. Live Demo"))
+    give_a_command = section.split("**What happens.**")[0]
+    assert "example commands under the text box and the buttons" in give_a_command
+    quoted = re.findall(r'"([^"]+)"', give_a_command)
+    assert quoted and all(sentence in EXAMPLE_COMMANDS for sentence in quoted)

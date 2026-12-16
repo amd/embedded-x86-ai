@@ -417,6 +417,32 @@ def test_the_text_box_and_the_buttons_act_through_the_page_and_a_wrong_address_d
         session.close()
 
 
+def test_the_view_prints_example_commands_under_its_controls_and_each_is_a_sentence_of_the_cube_test():
+    from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
+    from so101_smolvla_sam3.cube_commands import TEMPLATES, pick_sentences
+    from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, DemoView
+
+    # One example per cube, each a sentence the cube test measures typed and spoken, and none of
+    # the wording the recorded voice is answered "none" for.
+    cube_of = dict(pick_sentences())
+    assert sorted(cube_of[sentence] for sentence in EXAMPLE_COMMANDS) == sorted(BIN_CUBE_COLORS)
+    assert TEMPLATES[-1].startswith("next, ")
+    assert not {TEMPLATES[-1].format(colour=colour) for colour in BIN_CUBE_COLORS} & set(EXAMPLE_COMMANDS)
+
+    scene, gemma, session = _session()
+    view = DemoView(session)
+    try:
+        page = view.html()
+        last_control = page.index(">stop</button>")
+        assert page.index("<img ") < page.index("<input ") < last_control
+        for sentence in EXAMPLE_COMMANDS:
+            assert page.index(f"&ldquo;{sentence}&rdquo;") > last_control
+        assert page.index("Name one cube per command: red, green or blue.") > last_control
+    finally:
+        view.close()
+        session.close()
+
+
 def test_a_second_view_of_a_session_takes_over_the_drawing_and_keeps_the_page():
     """The notebook's live cell run again: one picture goes on, at the same address."""
     from so101_smolvla_sam3.demo_view import DemoView

@@ -12,7 +12,8 @@ after it happens. A one-shot timer redraws once after the voice meter's silence
 time, so "no microphone signal" appears even when nothing else changes.
 
 What the cell shows is an ordinary HTML output: an image whose address is the
-page's stream, a text box and two buttons that ask the page for an action. No
+page's stream, a text box and two buttons that ask the page for an action, and
+under them a line of example commands (``EXAMPLE_COMMANDS``). No
 notebook widget is used, so the picture and the controls are still there, and
 live, after the notebook was moved into another window (``demo_page`` says why
 widgets were not). The cell that shows the view returns at once. So does the
@@ -28,7 +29,10 @@ from __future__ import annotations
 
 import threading
 import time
+from html import escape
 
+from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
+from so101_smolvla_sam3.cube_commands import TEMPLATES
 from so101_smolvla_sam3.demo import DemoSession
 from so101_smolvla_sam3.demo_console import FRAME_SHAPE, SILENT_AFTER_S, compose, jpeg
 from so101_smolvla_sam3.demo_page import DemoPage
@@ -51,6 +55,15 @@ _BUTTON = (
     "border:1px solid var(--vscode-input-border,#666);border-radius:4px;padding:4px 12px;font:inherit;cursor:pointer"
 )
 
+# The commands the view prints under its controls as examples, one per cube: three of the automated
+# test's sentences (cube_commands.TEMPLATES). Each gave its cube typed and in the test's recorded voice,
+# on the NPU and on the integrated graphics (TESTING_LEDGER.md, 2026-12-14, the 37 sentences of the
+# cube test). The template "next, the ... cube goes into the box" is left out: spoken, it is answered
+# "none" there.
+EXAMPLE_COMMANDS = tuple(
+    TEMPLATES[template].format(colour=colour) for template, colour in ((1, "green"), (2, "red"), (6, "blue"))
+)
+
 
 class DemoView:
     def __init__(self, session: DemoSession, *, fps: float = 10.0, next_seed=None) -> None:
@@ -68,8 +81,11 @@ class DemoView:
         self.drawn = threading.Event()  # set after every draw; a test clears and waits on it
 
     def html(self) -> str:
-        """The cell's output: the picture, the text box, "new layout" and "stop"."""
+        """The cell's output: the picture, the text box, "new layout" and "stop", and under them a
+        line of example commands."""
         base = self.page.base
+        examples = ", ".join(f"&ldquo;{escape(sentence)}&rdquo;" for sentence in EXAMPLE_COMMANDS)
+        cubes = f"{', '.join(BIN_CUBE_COLORS[:-1])} or {BIN_CUBE_COLORS[-1]}"
         typed = (
             "if(event.key==='Enter'&&this.value.trim()){"
             f"new Image().src='{base}/do?action=command&text='+encodeURIComponent(this.value)+'&n='+Date.now();"
@@ -83,6 +99,10 @@ class DemoView:
             f'<input type="text" placeholder="type a command, then Enter" style="width:420px;{_BOX}" onkeydown="{typed}"> '
             f'<button style="{_BUTTON}" onclick="{_asks(self.page.url("new_layout"))}">new layout</button> '
             f'<button style="{_BUTTON}" onclick="{_asks(self.page.url("stop"))}">stop</button>'
+            "</div>"
+            '<div style="margin-top:6px;opacity:0.8">'
+            f"Say or type which cube goes into the bin, in your own words. For example: {examples}. "
+            f"Name one cube per command: {cubes}."
             "</div></div>"
         )
 

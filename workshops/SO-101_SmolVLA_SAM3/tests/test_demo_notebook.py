@@ -16,21 +16,34 @@ the start and the live cell; its table repeated the README's, and the sections a
 not set up; anything else that goes wrong fails. Needs a display for the utilization window, a microphone and
 nothing answering on the Gemma port. Jupyter's data and settings go to a temporary directory, as in the
 launcher's tests.
+
+That test runs the notebook on the machine itself: on a display, without a browser, and it reads the picture
+from inside the kernel. On 2026-12-16 the notebook failed twice for a person at another computer, while that
+test passed: JupyterLab was started with notebooks/run_notebooks.sh in a terminal of an editor connected over
+SSH, so its kernel had no display (the start cell raised where it opens the utilization table), and the
+browser reached the machine through JupyterLab's port only (the live view showed "The picture is not being
+served"). The second test runs the notebook that way: the launcher's JupyterLab without a display, the cells
+run over its port as JupyterLab runs them, and the picture, a typed command and "stop everything" asked on
+that port only, at the address the cell's output names for a JupyterLab page.
 """
 from __future__ import annotations
 
 import copy
 import json
 import os
+import re
 import subprocess
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
+from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ROUTE
 from so101_smolvla_sam3.models import load_models
 from so101_smolvla_sam3.sapien_config import SAPIEN_PYTHON, SAPIEN_SOURCE
 from so101_smolvla_sam3.voice.commands import voice_ready
+from test_demo_page_relay import Kernel, _next_frame, jupyterlab
 from test_notebooks_launcher import KERNEL, LAUNCHER, NOTEBOOKS, VENV, WORKSHOP, _environment
 from test_voice_notebook import _code_after, _errors, _gemma_answers, _printed
 
@@ -207,3 +220,66 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
     # The live cell run again opens no second microphone.
     assert microphone["listening_again"] is True and microphone["the_same_listener"] is True, microphone
     assert "table closed" in pressed and "Gemma, SAM 3 and the scene stopped." in pressed, pressed
+
+
+# What the second test asks the kernel after the typed command: the session's own event that it is idle
+# (one bounded wait), and which cube the command was for.
+COMMAND_ENDED = '''
+import json
+_ended = stack.session.wait_idle(300)
+print("COMMAND " + json.dumps({
+    "ended": _ended, "cube": stack.session.results[-1]["cube"] if stack.session.results else None,
+    "said": [text for text, kind in stack.session.transcript if kind == "you"],
+}))
+'''
+
+
+def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view_is_reached_on_jupyterlabs_port(tmp_path):
+    assert not _gemma_answers(), "something already answers on the Gemma port; stop it before this test"
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+
+    def source(heading: str) -> str:
+        return "".join(_code_after(cells, heading)["source"])
+
+    # The launcher as in a terminal over SSH: no display. Without pytest's variable, as in the first test.
+    with jupyterlab(tmp_path, without=("DISPLAY", "WAYLAND_DISPLAY", "PYTEST_CURRENT_TEST")) as server:
+        kernel = Kernel(server, notebook=NOTEBOOK.name, timeout_s=RUN_LIMIT_S)
+        try:
+            started = kernel.run(source("## 1."))
+            assert started["error"] is None, started["error"]
+            for part in ("Gemma 4 server at", "SAM 3 worker ready", "SAPIEN scene, layout seed 0", "SmolVLA with one plan",
+                         "no utilization and power table: this kernel has no display"):
+                assert part in started["printed"], started["printed"]
+            assert "utilization and power table on display" not in started["printed"], started["printed"]
+
+            live = kernel.run(source("## 2."))
+            assert live["error"] is None, live["error"]
+            # The output names, for a JupyterLab page, the page's address on JupyterLab's own server.
+            relayed = re.search(r"baseUrl\+'(%s/\d+/[\w-]+)'" % RELAY_ROUTE, live["html"])
+            assert relayed, live["html"]
+            page = f"{server.base}/{relayed.group(1)}"
+            with server.get(page + "/picture") as stream:  # what the browser's picture asks
+                picture = _next_frame(stream)
+            assert picture[:2] == b"\xff\xd8" and len(picture) > 10000, len(picture)
+
+            shown = kernel.run(source("## 3."))
+            assert shown["error"] is None and "the demo keeps running" in shown["printed"], shown
+
+            # A command typed into the text box, as the output sends it.
+            with server.get(page + "/do?action=command&text=" + quote("put the red cube in the bin") + "&n=1") as answer:
+                assert answer.read() == PIXEL
+            ended = kernel.run(COMMAND_ENDED)
+            assert ended["error"] is None, ended["error"]
+            command = json.loads(ended["printed"].split("COMMAND ", 1)[1])
+            assert command["ended"] and command["cube"] == "red", command
+            print(ended["printed"].strip())
+
+            # "stop everything", as the stop cell's button sends it: the answer comes when all is stopped.
+            with server.get(page + "/do?action=stop_everything&n=2", timeout=300) as answer:
+                assert answer.read() == PIXEL
+            said = kernel.run("print(stop.said)")["printed"]
+            assert "Gemma, SAM 3 and the scene stopped." in said, said
+            assert not _gemma_answers(), "the notebook left its Gemma server running"
+        finally:
+            # Whatever failed above: the kernel ends, and with it what it started.
+            kernel.close()

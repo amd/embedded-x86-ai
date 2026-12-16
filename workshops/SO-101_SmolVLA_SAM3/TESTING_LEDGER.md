@@ -4601,3 +4601,28 @@ computer, which needs the JupyterLab that was running to be started again;
 the demo notebook's run in its kernel (`tests/test_demo_notebook.py`) after
 both corrections; the notebook page of VS Code or Cursor connected to another
 machine.
+
+## 2026-12-16 — The demo notebook run the way it failed: JupyterLab without a display, the live view asked on JupyterLab's port
+
+`tests/test_demo_notebook.py` has a second test,
+`test_from_another_computer_the_cells_run_without_a_display_and_the_live_view_is_reached_on_jupyterlabs_port`.
+It starts the launcher's JupyterLab without `DISPLAY`, runs the notebook's
+three code cells over the server's port as JupyterLab runs them, and then
+asks on that port only, at the address the live cell's output names for a
+JupyterLab page: the picture, the typed command "put the red cube in the
+bin", and "stop everything". The real Gemma 4 (NPU), SAM 3, SmolVLA and
+SAPIEN run.
+
+Readiness before the launch: `make check` said "ready: the voice path, SAM 3,
+the SAPIEN twin and SmolVLA are in place"; nothing listened on port 8082; the
+graphics were 0 % busy; another job's tmux session,
+`carclaw-unit-20261216_103747`, existed, and what it used was not looked at.
+
+| Job | Clock, exit | Command | Result |
+|---|---|---|---|
+| `so101-nbtest-1216-104136` (tmux) | 10:41:36 to 10:43:34, exit 0 | `env -u DISPLAY -u SO101_DEMO_PAGE_ROUTE PYTHONPATH=src .venv/bin/python -m pytest tests/test_demo_notebook.py -k from_another_computer -v --tb=short -rA -s` (`/tmp/so101-relay/so101-nbtest-1216-104136.log`) | **1 scenario ran, 1 passed, 0 failed**, in 117 s (pytest's figure); the first test of the file was not selected. The typed command ended with the red cube as its cube |
+
+Not measured: this test on the tree before the two corrections (`aee0bc7`,
+`cded5c6`), where the start cell and then the picture's address have to fail
+it; the first test of the file, on a display, after the corrections; the live
+view as a browser draws it.

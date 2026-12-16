@@ -315,17 +315,15 @@ Measured with the start described here and a stand-in for Gemma
 voice's "put the green cube in the bin", played into a sound device of
 48 kHz that Firefox 161 and Chromium 158 capture, reaches the listener
 without a break in the sound and with nothing pressed, and the green cube
-ends in the bin. Measured with the real Gemma on the NPU while the live
-view still had a button for the microphone, which the test pressed
-(2026-12-16, one run of the third test of `tests/test_demo_notebook.py`):
-the same sentence, played into that sound device and captured by Chromium
-158 and by Firefox 161, after each browser's echo cancellation, noise
-suppression and gain control, was heard by the real Gemma as "put the green
-cube in the bin" (requests of 2.22 s and 2.20 s), and the green cube ended
-in the bin both times. Not measured: the start without a button in front of
-the real Gemma, the red and the blue cube spoken into a browser's
-microphone (the third test now speaks "pick up the <colour> cube" for each
-of the three cubes; it has not been run), a person's voice at a real
+ends in the bin. Measured with the start described here and the real Gemma
+on the NPU (2026-12-16, one run of the third test of
+`tests/test_demo_notebook.py`): the recorded voice's "pick up the red
+cube", "pick up the green cube" and "pick up the blue cube", each played
+into that sound device and captured by Chromium 158 and by Firefox 161 with
+nothing pressed, after each browser's echo cancellation, noise suppression
+and gain control, were heard by the real Gemma as spoken, and the cube each
+sentence names ended in the bin: 6 scenarios, 6 passed, 0 failed, one
+sample of each. Not measured: a person's voice at a real
 microphone, and a browser on another computer. The notebook says in section
 2 and in a line its live cell prints that the microphone starts by itself.
 

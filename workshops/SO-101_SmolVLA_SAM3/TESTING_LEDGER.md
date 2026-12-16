@@ -5500,3 +5500,62 @@ available, 5.9 GiB of graphics memory in use).
   tests' browsers answer it themselves), the browser's own control that
   ends the microphone (the test gives the track the browser's event
   "ended"), Safari, and a browser on another computer than the kernel's.
+
+<a id="t-2026-12-16-the-three-cubes-through-a-browser-in-front-of-the-real-gemma"></a>
+## 2026-12-16 — The three cubes, spoken into a browser's microphone that started by itself, in front of the real Gemma
+
+The entry before names the six cases of the third test of
+`tests/test_demo_notebook.py` as not run. The user gave the permission for
+the run and the word to end the other workload on the machine.
+
+**Before the launch.** The other workload was a solution of the user's
+project `intrinsic-omts` on the machine's k3s cluster. It was stopped the way
+that project's README gives, `inctl solution stop --address=localhost:17080`
+(22:02:33, exit 0); its 13 pods of the namespace `app-resources` were gone at
+22:03:13. The k3s service and the platform's own pods still ran: stopping
+them needs root. Then: 21.6 GiB of 31.9 GiB memory available, 0.2 GiB of
+graphics memory in use, nothing listening on the ports 8082 and 8888,
+`scripts/check_setup.py` exit 0 (with its warning that the locked-memory
+limit is 3982 MiB), the sound server's programs, Chrome for Testing 158,
+Firefox 161.0 and geckodriver present, no other source in the sound server.
+
+| Run, at commit `d521a73` | Time, exit status | Command | Scenarios | Passed | Failed |
+|---|---|---|---|---|---|
+| `so101-three-cubes-1216-220338` (tmux) | 22:03:38 to 22:07:33, exit 0, 231.50 s in pytest, the start of the demo included | `env -u DISPLAY -u WAYLAND_DISPLAY -u SO101_DEMO_PAGE_ROUTE PYTHONPATH=src timeout 1500 .venv/bin/python -m pytest tests/test_demo_notebook.py -k each_cube_named -v --tb=short -rA -s -p no:cacheprovider` (`/tmp/so101-runs/so101-three-cubes-1216-220338.log`) | 6 | 6 | 0 |
+
+The notebook's three code cells ran in the launcher's JupyterLab without a
+display, with the real Gemma 4 on the NPU, SAM 3, SmolVLA and SAPIEN. For
+each case the scene was put back to layout seed 0, the browser drew the live
+cell's output in JupyterLab's page, nothing was pressed, and the recorded
+voice's sentence was played into a PipeWire loopback device of 48 kHz that
+the browser captured. What the six cases printed (their `HEARD` lines), in
+the order they ran:
+
+| Browser | Sentence played | What Gemma heard, and the time of its request as the transcript gives it | Cube | In the bin at the end | Microphone | Listener's overflows | Errors in the transcript |
+|---|---|---|---|---|---|---|---|
+| Chrome for Testing 158 (headless shell) | "pick up the red cube" | "pick up the red cube", 3.10 s | red | yes | browser | 0 | none |
+| Chrome for Testing 158 (headless shell) | "pick up the green cube" | "pick up the green cube", 2.03 s | green | yes | browser | 0 | none |
+| Chrome for Testing 158 (headless shell) | "pick up the blue cube" | "pick up the blue cube", 1.97 s | blue | yes | browser | 0 | none |
+| Firefox 161.0 | "pick up the red cube" | "pick up the red cube", 1.96 s | red | yes | browser | 0 | none |
+| Firefox 161.0 | "pick up the green cube" | "pick up the green cube", 1.94 s | green | yes | browser | 0 | none |
+| Firefox 161.0 | "pick up the blue cube" | "pick up the blue cube", 1.95 s | blue | yes | browser | 0 | none |
+
+Each case also required that the microphone's line read "This browser's
+microphone is sent to the demo." and that the page had had no key and no
+click (`navigator.userActivation.hasBeenActive` false) after the pick. The
+test's record holds the times of Gemma's requests and not their numbers of
+prompt tokens and generated tokens. Each row is one sample of one sentence
+in the recorded voice. After the run nothing listened on port 8082 and no
+browser, sound device or JupyterLab of the test was left.
+
+**Not measured.**
+
+- A person's voice. The two wrong robot commands of 21:01 (blue for a spoken
+  "pick up the green cube") came from a person's voice at a browser on
+  another computer; with the recorded voice the same sentence gave the green
+  cube here, 2 of 2, and in the entry "A browser in front of the real Gemma"
+  "put the green cube in the bin" did, 2 of 2. What in a person's sound leads
+  Gemma to name another cube than the words it hears was not looked for.
+- The file's first two tests at `d521a73`, and the rest of the suite with
+  the real models.
+- The user's solution on the k3s cluster was not started again.

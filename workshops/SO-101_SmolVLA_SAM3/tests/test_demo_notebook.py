@@ -32,6 +32,15 @@ The second test therefore also speaks a command the way that person's browser se
 pace of their sample clock, on a WebSocket to JupyterLab's port. Gemma has to hear it and the arm has to
 put that cube into the bin. The browser itself is not in this test: that its button captures and sends is
 ``test_demo_view_in_firefox`` and ``test_demo_view_in_chromium``.
+
+The third test has the browser in it, with the real models: the notebook runs as in the second test, and
+then a browser on this machine draws the live cell's output in JupyterLab's page, its button "use this
+browser's microphone" is pressed, and the recorded voice's sentence is played into a sound device of 48 kHz
+that the browser captures (``sound_device``, as in ``test_browser_microphone_device``, which has a stand-in
+for Gemma). So Gemma hears what the browser made of the sound, after its echo cancellation, noise
+suppression and gain control, resampled by the browser to 16 kHz. The green cube has to end in the bin.
+One case for Chromium and one for Firefox, on one start of the demo. Skipped without the sound server's
+programs, and each case without its browser.
 """
 from __future__ import annotations
 
@@ -39,6 +48,7 @@ import copy
 import json
 import os
 import re
+import shutil
 import subprocess
 import uuid
 from pathlib import Path
@@ -46,15 +56,22 @@ from urllib.parse import quote
 
 import pytest
 
+import chromium
+import sound_device
+from limits import BROWSER_S, end
 from so101_smolvla_sam3.demo import HOW_TO_SPEAK, LISTENING
+from so101_smolvla_sam3.demo_console import FRAME_SHAPE
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ROUTE
-from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS
+from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, MICROPHONE_BUSY, MICROPHONE_IDLE
 from so101_smolvla_sam3.models import load_models
 from so101_smolvla_sam3.sapien_config import SAPIEN_PYTHON, SAPIEN_SOURCE
 from so101_smolvla_sam3.voice.commands import voice_ready
 from so101_smolvla_sam3.voice.speech import SyntheticVoice
 from spoken_track import Speaker, monologue
+from test_browser_microphone_device import _chromium, _firefox
 from test_demo_page_relay import RATE, SAMPLES, SOUND, Kernel, _next_frame, jupyterlab
+from test_demo_view_in_chromium import CLICK, TEXT
+from test_demo_view_in_firefox import DRAW, MICROPHONE, SAID
 from test_notebooks_launcher import KERNEL, LAUNCHER, NOTEBOOKS, VENV, WORKSHOP, _environment
 from test_voice_notebook import _code_after, _errors, _gemma_answers, _printed
 
@@ -340,3 +357,115 @@ def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view
         finally:
             # Whatever failed above: the kernel ends, and with it what it started.
             kernel.close()
+
+
+# What the third test asks the kernel before a browser speaks. The scene is put back to the layout of the
+# start (one bounded wait for the session's own event that it is idle), so that each browser's command meets
+# the same three cubes. And the session's answer to a browser that asks to send its sound is told to the
+# test, as an event: the button's connection is open before the demo's page has been asked for a sender.
+BEFORE_A_BROWSER_SPEAKS = '''
+import json, threading
+_take, _taken = stack.session.hear_browser, threading.Event()
+def _hear_browser(rate, samples):
+    _sender = _take(rate, samples)
+    if _sender is not None:
+        _taken.set()
+    return _sender
+stack.session.hear_browser = _hear_browser
+stack.session.new_layout(0)
+print("LAYOUT " + json.dumps({
+    "ended": stack.session.wait_idle(120), "seed": stack.session.seed, "results": len(stack.session.results),
+}))
+'''
+# After the button was pressed: one bounded wait for that event, the browser's sender taken.
+A_BROWSER_SENDS = '''
+print("SENDS " + json.dumps({"taken": _taken.wait(%d)}))
+stack.session.hear_browser = _take
+'''
+# While the sentence is played into the browser's microphone: the session's own wait for one more command's
+# end (one bounded wait), then which cube it was for and what Gemma heard. 120 s: the two commands of the
+# second test, typed and spoken, ended within the 128 s of its whole run of 2026-12-16, the start included.
+A_BROWSER_WAS_HEARD = '''
+_ended = stack.session.wait_results(%d, 120)
+_last = stack.session.results[-1] if _ended else {}
+print("HEARD " + json.dumps({
+    "ended": _ended, "cube": _last.get("cube"), "in_bin_at_end": _last.get("in_bin_at_end"),
+    "said": [text for text, kind in stack.session.transcript if kind == "you"],
+    "errors": [text for text, kind in stack.session.transcript if kind == "error"],
+    "source": stack.session.voice.source, "error": stack.listener.error, "overflows": stack.listener.overflows,
+}))
+'''
+
+
+@pytest.fixture(scope="module")
+def running_demo(tmp_path_factory):
+    """The notebook run as in the second test, in the launcher's JupyterLab without a display, and left
+    running for the tests that speak into a browser: the server, the kernel, the live cell's output and
+    the address of the demo's page on JupyterLab's port. At the end "stop everything", as its button
+    sends it."""
+    assert not _gemma_answers(), "something already answers on the Gemma port; stop it before this test"
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    with jupyterlab(tmp_path_factory.mktemp("jupyter"), without=("DISPLAY", "WAYLAND_DISPLAY", "PYTEST_CURRENT_TEST")) as server:
+        kernel = Kernel(server, notebook=NOTEBOOK.name, timeout_s=RUN_LIMIT_S)
+        try:
+            ran = {}
+            for heading in ("## 1.", "## 2.", "## 3."):
+                ran[heading] = kernel.run("".join(_code_after(cells, heading)["source"]))
+                assert ran[heading]["error"] is None, ran[heading]["error"]
+            live = ran["## 2."]
+            assert HOW_TO_SPEAK["browser"] in live["printed"], live["printed"]
+            relayed = re.search(r"baseUrl\+'(%s/\d+/[\w-]+)'" % RELAY_ROUTE, live["html"])
+            assert relayed, live["html"]
+            page = f"{server.base}/{relayed.group(1)}"
+            yield server, kernel, live["html"], page
+            with server.get(page + "/do?action=stop_everything&n=1", timeout=300) as answer:
+                assert answer.read() == PIXEL
+            assert not _gemma_answers(), "the notebook left its Gemma server running"
+        finally:
+            # Whatever failed above: the kernel ends, and with it what it started.
+            kernel.close()
+
+
+@pytest.mark.skipif(sound_device.available() is not None, reason=str(sound_device.available()))
+@pytest.mark.parametrize("start", [
+    pytest.param(_chromium, id="chromium", marks=pytest.mark.skipif(chromium.available() is not None, reason=str(chromium.available()))),
+    pytest.param(_firefox, id="firefox", marks=pytest.mark.skipif(
+        shutil.which("firefox") is None or shutil.which("geckodriver") is None, reason="not installed: firefox and geckodriver")),
+])
+def test_from_another_computer_a_command_spoken_into_a_browsers_microphone_is_heard_by_the_real_gemma(running_demo, tmp_path, start):
+    server, kernel, html, _ = running_demo
+
+    def asked(code: str, word: str) -> dict:
+        ran = kernel.run(code)
+        assert ran["error"] is None, ran["error"]
+        return json.loads(ran["printed"].split(word + " ", 1)[1])
+
+    browser = player = None
+    with sound_device.microphone() as device:
+        try:
+            browser = start(device)  # skips Firefox's case where it would capture another source than the test's
+            layout = asked(BEFORE_A_BROWSER_SPEAKS, "LAYOUT")
+            assert layout["ended"] and layout["seed"] == 0, layout
+            # The live cell's output in JupyterLab's page, as in the tests of the view; the button pressed.
+            browser.open(f"{server.base}/lab?token={server.token}")
+            browser.run(DRAW, html, FRAME_SHAPE[1])
+            browser.run(CLICK, MICROPHONE)
+            sends = asked(A_BROWSER_SENDS % BROWSER_S, "SENDS")
+            assert sends["taken"], f"the demo was asked for no sender; beside the button: {browser.run(TEXT, SAID)!r}"
+            # The sentence, spoken into the device the browser captures.
+            pcm, _ = monologue(SyntheticVoice(), [SPOKEN], sound_device.RATE, lead_s=1.0, tail_s=4.0)
+            player = device.play(pcm, tmp_path / "spoken.wav")
+            heard = asked(A_BROWSER_WAS_HEARD % (layout["results"] + 1), "HEARD")
+            print("HEARD", json.dumps(heard))
+            assert heard["ended"], f"no command within 120 s: {heard}; beside the button: {browser.run(TEXT, SAID)!r}"
+            assert heard["cube"] == "green" and heard["in_bin_at_end"], heard
+            assert heard["source"] == "browser" and heard["error"] is None and not heard["errors"], heard
+            # The browser still sends, and has nothing to say beside the button; pressed again, it stops.
+            assert browser.run(TEXT, MICROPHONE) == MICROPHONE_BUSY and browser.run(TEXT, SAID) == ""
+            browser.run(CLICK, MICROPHONE)
+            assert browser.run(TEXT, MICROPHONE) == MICROPHONE_IDLE and browser.run(TEXT, SAID) == ""
+        finally:
+            if player is not None:
+                end(player)
+            if browser is not None:
+                browser.close()

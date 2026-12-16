@@ -280,8 +280,14 @@ it, was heard and the green cube ended in the bin. Measured with a stand-in for 
 (2026-12-16, `tests/test_browser_microphone_device.py`): the same sentence,
 played into a sound device of 48 kHz that Firefox 161 and Chromium 158
 capture, reaches the listener through the button without a break in the
-sound, and the green cube ends in the bin. Not measured: how the real Gemma
-hears a sentence after a browser's noise suppression and gain control. The
+sound, and the green cube ends in the bin. Measured with both together
+(2026-12-16, one run of the third test of `tests/test_demo_notebook.py`):
+the same sentence, played into that sound device and captured through the
+button by Chromium 158 and by Firefox 161, after each browser's echo
+cancellation, noise suppression and gain control, was heard by the real
+Gemma as "put the green cube in the bin" (requests of 2.22 s and 2.20 s),
+and the green cube ended in the bin both times. Not measured: a person's
+voice at a real microphone, and a browser on another computer. The
 notebook names the button in section 2 and in a line its live cell prints.
 
 One thing the demo does and the batch runner does not: a command whose 400
@@ -622,7 +628,14 @@ recorded voice says "put the green cube in the bin" in frames of 20 ms on a
 WebSocket to JupyterLab's port, the real Gemma has to hear it, and the green
 cube has to end in the bin, read from the browser's sound
 ([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-browsers-microphone)). No
-browser is in that run. Without a model,
+browser is in that run. A third test of the file has one
+([the ledger](TESTING_LEDGER.md#t-2026-12-16-a-browser-in-front-of-the-real-gemma)):
+the notebook runs the same way, then Chromium and Firefox, one after the
+other, draw the live cell's output in JupyterLab's page, the button is
+pressed, and the recorded sentence is played into a sound device of 48 kHz
+that the browser captures; the real Gemma has to hear what the browser sends,
+and the green cube has to end in the bin. It is skipped without PipeWire's
+programs, and each browser's case without that browser. Without a model,
 `tests/test_meters_without_display.py` runs the start cell's own lines without
 a display, and `tests/test_demo_page_relay.py` asks the real JupyterLab for a
 page's picture and actions the way a browser on another computer does. With
@@ -667,9 +680,8 @@ detector and a stand-in for Gemma, up to the cube in the bin. Not in any
 automated test: the browser's own question whether the page may use the
 microphone, a person's voice at a real microphone, JupyterLab's drawing of a
 cell's output (the tests put the output's HTML into JupyterLab's page), a
-browser other than Firefox and Chromium, and the real Gemma hearing a
-sentence that a browser captured (in the notebook's second run the recorded
-voice is sent as the button sends it, by the test itself).
+browser other than Firefox and Chromium, and a browser on another computer
+than the kernel's.
 
 The waits of these test files have four limits, named in `tests/limits.py`
 and measured on 2026-12-16

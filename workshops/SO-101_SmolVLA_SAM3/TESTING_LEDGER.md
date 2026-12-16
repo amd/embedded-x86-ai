@@ -5329,3 +5329,61 @@ change, the recorded sentence was heard in 2 of 2 runs.
 button does. A sentence that a browser captured from a sound device, heard
 by the real Gemma, is still in no run. The file's first scenario, on a
 display, was not run.
+
+<a id="t-2026-12-16-a-browser-in-front-of-the-real-gemma"></a>
+## 2026-12-16 — A browser in front of the real Gemma: the recorded sentence, captured by Chromium and by Firefox through the button, is heard
+
+The entry before ends with "a sentence that a browser captured from a sound
+device, heard by the real Gemma, is still in no run". The user asked whether
+the notebook's test checks the microphone through the browser, allowed the
+stored recordings for it, and gave permission for one run.
+
+**New test** (`tests/test_demo_notebook.py`, its third,
+`test_from_another_computer_a_command_spoken_into_a_browsers_microphone_is_heard_by_the_real_gemma`,
+one case for Chromium and one for Firefox on one start of the demo). The
+notebook's three code cells run in the launcher's JupyterLab without a
+display, with the real Gemma 4, SAM 3, SmolVLA and SAPIEN. For each browser:
+the scene is put back to layout seed 0; the browser, without a window, draws
+the live cell's own output in JupyterLab's page; the button "use this
+browser's microphone" is pressed; the test waits for the session's own event
+that a sender was taken; the recorded voice's "put the green cube in the
+bin" is played with `pw-play` into a PipeWire loopback device of 48 kHz that
+the browser captures (`tests/sound_device.py`); the session's result has to
+be the green cube, in the bin at the end, read from the browser's
+microphone, with no error in the transcript. Then the button is pressed
+again and has to be back at its idle text. Skipped without PipeWire's
+programs; each case without its browser.
+
+**Before the launch** (20:27): `tests/test_browser_microphone_device.py`
+without `DISPLAY`, as this test runs: 2 scenarios, 2 passed, 0 failed
+(34.56 s, no model). Nothing listened on port 8082, 24 GB of memory were
+available.
+
+| Run | Time, exit status | Command | Scenarios | Passed | Failed |
+|---|---|---|---|---|---|
+| `so101-browser-gemma-1216-2027` (tmux) | 20:27:21 to 20:29:34, exit 0 | `env -u DISPLAY -u SO101_DEMO_PAGE_ROUTE PYTHONPATH=src .venv/bin/python -m pytest tests/test_demo_notebook.py -k spoken_into_a_browser -v --tb=short -rA -s -p no:cacheprovider` (`/tmp/so101-runs/so101-browser-gemma-1216-2027.log`) | 2 | 2 | 0 |
+
+131.73 s in pytest, the start of the demo included. What the two cases
+printed:
+
+| Browser | What Gemma heard | Gemma's request | Cube | In the bin at the end | Microphone | Listener's overflows | Errors in the transcript |
+|---|---|---|---|---|---|---|---|
+| Chrome for Testing 158 (headless shell) | "put the green cube in the bin" | 2.22 s | green | yes | browser | 0 | none |
+| Firefox 161.0 | "put the green cube in the bin" | 2.20 s | green | yes | browser | 0 | none |
+
+Each is one sample of one sentence. After the run nothing listened on port
+8082 and no browser, sound device or JupyterLab of the test was left.
+
+**Not measured.**
+
+- Whether this test fails when a part of the way is broken: it was not run
+  with a defect put back (each such run needs the real models). The same
+  way with a stand-in for Gemma, `tests/test_browser_microphone_device.py`,
+  and the button's script were checked that way (the entries before).
+- A person's voice at a real microphone, and a browser on another computer
+  than the kernel's: the test's browsers run on the kernel's machine, and
+  the sound is a recording played into a loopback device.
+- The file's first two tests were not run with this change to the file; the
+  change adds imports (one import line gains two names), three texts, a
+  fixture and the test, and alters no line of those two tests. All four
+  tests of the file are collected.

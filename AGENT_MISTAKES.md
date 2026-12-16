@@ -3520,6 +3520,56 @@ No new entry, because they are the same mistakes. Status: corrected; the sentenc
 Amendment, 2026-12-14, after 10:54 (clock printed at 10:54:43, in the step before; this journal was read in full, lines 1 to 3,518, in the same turn, after the last summary), by the same session (Cursor agent, Claude Fable 5.2), on the user's order "commit with enough granularity and push", to the entry "Wrote a failure count into both ledgers from my notes instead of from the run's log" above and to its amendment of 2026-11-20 written after 22:09 (its lesson: after a summary a line may hold only what a command of the current turn has printed, and the check comes before the commit, not after it): the same again, in commit messages. I made four local commits of the port (`3502183`, `76c5729`, `b7e3083` and `57bd600`) whose messages hold figures and statements taken from the summary: how many recordings come from the reference, the seconds of the listening measurement, the counts of the cube test, the slowest command beside a second voice, what was not taken over from the reference. None of them had been printed in this turn before the commits were made. Checked afterwards, before any push, against today's entries of both ledgers (`workshops/SO-101_SmolVLA_SAM3/TESTING_LEDGER.md` from line 4235 and `DEVELOPMENT_LEDGER.md` from line 7893, read in this turn) and against the new section of `THIRD_PARTY_NOTICES.md`: every figure and statement is backed except one. The fourth message said that the slowest command comes "now after 2.99 s". 2.99 s is the second measurement run; the run with the final instructions gave 2.94 s (`TESTING_LEDGER.md:4342-4343`). Correction: the fourth commit's message was replaced with `git commit --amend` (the commit is now `6fdc5bc`) and gives 4.05 s, 2.99 s and 2.94 s with what each stands for. Nothing was pushed with the wrong sentence. Prevention as in the entry, made sharper: a commit message is written below the printed lines it quotes; the ledger entry it sums up is read in the same turn before `git commit`. Guard: card, item 5, a sentence added on this day. No new entry, because it is the same mistake. Status: corrected.
 
 
+## 2026-12-15 — Started the approved test run behind a setup step whose failure a pipe had hidden
+
+- **Agent/tool:** Cursor agent
+- **Task:** Rerun `make test` of `workshops/SO-101_SmolVLA_SAM3` after adding `make setup-motion`, with the user's permission for one run.
+- **Mistake:** I wrote `make setup-motion 2>&1 | tail -3 | cut ... && tmux new-session ... make test`. The status of that pipeline is `cut`'s, so the failed `make setup-motion` did not stop the launch, and the suite started on a setup that had just failed.
+- **Evidence:** The command's own output at 22:33: `make: *** [Makefile:40: setup-motion] Error 1`, and on the next line `started so101-suite-223354`.
+- **Cause:** I shortened the output with a pipe and did not think of what `&&` then tests. No readiness check stood between the setup step and the launch.
+- **Correction:** I interrupted the run (Ctrl-C in its tmux session; pytest ended with `1 failed, 59 passed, 7 skipped`, which is not a result of the suite) and did not use its counts. `make check` now reports the motion model, so it is the readiness check before a launch.
+- **Prevention:** A setup step and the launch that depends on it are two commands; the launch is written only after the setup's exit status and `make check` have been read. Output is shortened in a separate read of the log, never in the pipeline whose status gates a launch.
+- **Rule or skill updated:** None. `agent-runtime.md`, "Environment setup is a mandatory pre-launch gate", already asks for a readiness check before a launch and was not followed. No check that a program enforces was built in this turn; the user is told.
+- **Status:** corrected
+
+## 2026-12-15 — Downloaded a whole model repository without comparing its size with the free space, and filled the models disk
+
+- **Agent/tool:** Cursor agent
+- **Task:** Add `make setup-motion` to the SO-101 workshop: the SmolVLA checkpoint and the language model its config names, in the Hugging Face cache.
+- **Mistake:** The first `scripts/setup_motion.sh` called `snapshot_download` for the whole repository `HuggingFaceTB/SmolVLM2-500M-Video-Instruct`. That repository carries `onnx/` (5.9 GB by the library's dry run), which nothing in the workshop reads. `/mnt/models`, where the cache lies, had about 4.7 GB free. The download stopped with `No space left on device` and left the disk with 20 MB free, while another job on the machine (`/mnt/models/bazel/install`, 518 MB written after 22:25) was writing there.
+- **Evidence:** `df -h /mnt/models` at 22:34: `425G 425G 20M 100%`; the error line `RuntimeError: Task error: File reconstruction error: IO Error: No space left on device (os error 28)`; 15 files under `/mnt/models/huggingface/hub/blobs`, 4.48 GB, written between 22:31 and 22:33.
+- **Cause:** I did not look at the repository's file list or its size before downloading, and did not read the free space of the disk the cache lies on, although `df` had shown 7.0 GB an hour before.
+- **Correction:** I removed the 15 files and their 19 links, after checking for each that it was written in that run, that no other repository in the cache links to it and that it is reached only through the `onnx/` folder; `/mnt/models` has 4.2 GB free again. The script now takes the language model without `onnx/*`, asks the library for the size of what is missing (`dry_run=True`) and refuses a download that would leave less than 1 GB free. Whether the other job was harmed by the full disk is not verified.
+- **Prevention:** Before a download, read its size from the source's own file list and the free space of the disk it lands on, and take only the files the code reads.
+- **Rule or skill updated:** `agent-runtime.md` already says it ("Before an install, compare its installed size with the free space of the disk it lands on") and was not followed, so no sentence was added. The check was built into the tool: `scripts/setup_motion.sh` refuses, and `tests/test_setup_targets.py::test_the_motion_script_refuses_a_download_that_does_not_fit_the_disk_and_downloads_nothing` fails when it does not.
+- **Status:** corrected
+
+## 2026-12-15 — `grep -q` at the end of a pipe under `pipefail` made install_flm.sh add the PPA although apt had the package
+
+- **Agent/tool:** Cursor agent
+- **Task:** `scripts/install_flm.sh` of the SO-101 workshop: add `ppa:lemonade-team/stable` only when apt cannot find `libxrt2`.
+- **Mistake:** I wrote `if apt-cache policy libxrt2 | grep -q 'Candidate: [^(]'` in a script that runs under `set -o pipefail`. `grep -q` ends at the first match, `apt-cache` then fails on its closed output, and the pipeline counts as failed: the script took the branch for a missing package.
+- **Evidence:** `tests/test_install_flm.py::test_dry_run_adds_the_ppa_that_carries_the_xrt_libraries_when_apt_cannot_find_them` failed once the package was installable: the dry run printed `+ sudo add-apt-repository -y ppa:lemonade-team/stable` while `apt-cache policy libxrt2` showed `Candidate: 1:2.25.0-4~noble1`.
+- **Cause:** The test had passed before only on its other branch, on a machine where apt could not find the package; the branch for a found package had never run.
+- **Correction:** The script reads `apt-cache policy` into a variable and matches that. The dry run prints `present: libxrt2 and libxrt-npu2 are available to apt`; the 5 tests of the file pass.
+- **Prevention:** Under `pipefail`, a command's output is read whole into a variable before it is matched with `grep -q`. A test with two branches is run on both before it is called passing.
+- **Rule or skill updated:** None; the test above is the check for this script. No sentence was added to a rule in this turn.
+- **Status:** corrected
+
+
+## 2026-12-15 — Left the old setup instructions in the notebooks beside the new ones
+
+- **Agent/tool:** Cursor agent
+- **Task:** The user's instruction for the SO-101 notebooks: the setup is `run_notebooks.sh`, or opening the folder in VS Code or Cursor and selecting the kernel; nothing else.
+- **Mistake:** I added a "**Setup.**" paragraph to both notebooks and replaced the first code cell, but left what was there: in `pick_place_demo.ipynb` the section "## Prerequisites" with three setup scripts (`setup_voice.sh`, `setup_sam3_env.sh`, `setup_sapien_env.sh`), in `voice_control_test.ipynb` the paragraph "**Kernel:**" with `./run_notebooks.sh --kernel-only`. I reported the notebooks as simplified.
+- **Evidence:** The user's correction at 22:46: the prerequisites of `pick_place_demo.ipynb` "still show ... complicated multi step script flow". The cell's text, printed in the next step, held the three scripts.
+- **Cause:** I edited the cells I had in mind and did not search the notebooks' whole text for the instructions the new ones replace. My test only asked that the new sentence was present, not that the old ones were gone.
+- **Correction:** Both notebooks now have one section "## Prerequisites" with two lines: `./run_notebooks.sh`, or the kernel "SO-101 SmolVLA notebooks" in VS Code or Cursor (`make setup` if it is not listed). The scripts, the "**Kernel:**" paragraph and my "**Setup.**" paragraphs are gone.
+- **Prevention:** When instructions in a document are replaced, the whole document is searched for the names the old instructions use, and the test of the change fails while one of them is still there.
+- **Rule or skill updated:** The check was built: `tests/test_setup_targets.py::test_the_prerequisites_of_both_notebooks_are_the_launcher_or_the_kernel_and_no_setup_script` fails when a notebook names a single setup script or has more than the two ways. No rule sentence was added in this turn.
+- **Status:** corrected
+
+
 ## 2026-12-15 — The demo notebook's timing lines use "command" for two things and give 30 s that the cited ledger does not hold
 
 - **Agent/tool:** unknown (the line dates from commit `fec0597`, 2026-11-23); found by the Cursor agent

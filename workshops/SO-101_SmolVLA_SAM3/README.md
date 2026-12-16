@@ -483,12 +483,21 @@ them. With `migraphx` imported before `torch`, the import of Python's
 `sqlite3` module ends the process with a segmentation fault (measured on
 2026-12-16: `import migraphx, torch, sqlite3` ends with status 139,
 `import torch, migraphx, sqlite3` does not;
-[the ledger](TESTING_LEDGER.md#t-2026-12-16-sam3-environment-check)). ROCm's
-own copy of SQLite, `librocm_sysdeps_sqlite3.so`, is loaded in such a
-process; which library the fault lies in was not determined. `transformers`
-imports `sqlite3` through `huggingface_hub` and `filelock` 3.32.4, the
-version the reference's constraints name. The SAM 3 worker does not meet
-it: it runs in every test with the real SAM 3. `make setup-sam3` asks
+[the ledger](TESTING_LEDGER.md#t-2026-12-16-sam3-environment-check)). The
+cause is two copies of SQLite in the environment's wheels: `libmigraphx.so`
+of the wheel `migraphx-libs` has one compiled in and exports its 270
+`sqlite3_` functions under their plain names, and ROCm's own copy,
+`librocm_sysdeps_sqlite3.so` (SQLite 3.51.3), calls its own functions
+through the dynamic linker. When `libmigraphx.so` was loaded first, those
+calls land in its copy: Python's `sqlite3` starts ROCm's copy, whose
+`sqlite3_initialize` calls `sqlite3_mutex_enter` of the other copy, which
+was never started, and the process jumps to address 0. When `torch` is
+imported first, it loads ROCm's libraries first and every caller uses
+ROCm's copy. `transformers` imports `sqlite3` through `huggingface_hub`
+and `filelock` 3.32.4, the version the reference's constraints name. The
+SAM 3 worker imports `torch` first
+(`src/so101_smolvla_sam3/sam3_worker.py`) and does not meet the fault; it
+runs in every test with the real SAM 3. `make setup-sam3` asks
 whether the environment is present without importing a package
 (`scripts/setup_sam3_env.sh --present` looks them up in the environment's
 metadata).

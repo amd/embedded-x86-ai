@@ -4961,8 +4961,37 @@ reached from `filelock/_async_read_write.py`, line 8, from
 `huggingface_hub`, from `transformers`. After `import migraphx, torch` the
 process has `_rocm_sdk_core/lib/rocm_sysdeps/lib/librocm_sysdeps_sqlite3.so`
 loaded. So: with `migraphx` imported before `torch`, the import of Python's
-`sqlite3` ends the process. Which library the fault lies in was not
-determined.
+`sqlite3` ends the process.
+
+**The library at fault** (found the same day, after the first commit of the
+change). Three copies of SQLite are in such a process:
+
+| Copy | Where | Exports |
+|---|---|---|
+| compiled into MIGraphX, source dated 2025-07-30 | `migraphx_libs/libmigraphx.so.2018000`, wheel `migraphx-libs` 2.18.0+rocm10.1.0 | 270 `sqlite3_` functions under their plain names |
+| ROCm's, SQLite 3.51.3, source dated 2026-03-13 | `_rocm_sdk_core/lib/rocm_sysdeps/lib/librocm_sysdeps_sqlite3.so` | its functions with the version `AMDROCM_SYSDEPS_1.0` |
+| the system's, SQLite 3.45.1 | `/lib/x86_64-linux-gnu/libsqlite3.so.0`, which Python's `_sqlite3` is linked against | plain names |
+
+gdb's trace of `import migraphx, torch, sqlite3`: frame 0 is address 0,
+frame 1 `sqlite3_initialize+101` in ROCm's copy, directly after its
+`call sqlite3_mutex_enter@plt`, frame 2 Python's `_sqlite3`. The dynamic
+linker's own record (`LD_DEBUG=bindings`) of the two orders:
+
+| Caller | `migraphx` first (status 139) | `torch` first (status 0) |
+|---|---|---|
+| Python's `_sqlite3`: `sqlite3_initialize`, `sqlite3_open_v2` | ROCm's copy | ROCm's copy |
+| ROCm's copy, its own `sqlite3_mutex_enter`, `sqlite3_config`, `sqlite3_mutex_alloc` | the copy in `libmigraphx.so` | ROCm's copy |
+| `libmigraphx.so`, its own `sqlite3_` calls | its own copy | ROCm's copy |
+
+So with `libmigraphx.so` loaded first, ROCm's `sqlite3_initialize` enters a
+mutex through the copy in `libmigraphx.so`, which was never started and has
+no mutex functions set: the jump to address 0. With `torch` first, ROCm's
+libraries are loaded first and all three callers use ROCm's copy (Python
+reports SQLite 3.51.3 there, 3.45.1 in the system's Python). With ROCm's
+copy loaded before everything (`LD_PRELOAD` of its file), the check's own
+order of imports ends with status 0. The SAM 3 worker imports `torch` first
+(`src/so101_smolvla_sam3/sam3_worker.py:60`). The fault is in how the two
+wheels are built, not in a file of this repository.
 
 **What it cost.** The check failed at every run, so step 3 ran
 `scripts/setup_sam3_env.sh` every time: three calls of `uv pip install` that

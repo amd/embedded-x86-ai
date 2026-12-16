@@ -322,8 +322,8 @@ def test_without_a_microphone_on_this_machine_a_browsers_sound_is_still_read(mon
 
 class HeardGemma:
     """Stands in for Gemma's client: whatever sound the listener asks about is the command for the green
-    cube. This holds the way of a browser's sound to Gemma's client; no test here has the real Gemma hear
-    a sentence that came from a browser."""
+    cube. This holds the way of a browser's sound to Gemma's client. The real Gemma hears a sentence sent
+    as a browser sends it in the second test of ``test_demo_notebook``."""
 
     last_total_s = 1.5
     ANSWER = ParsedCommand(Intent.PICK_PLACE, {"object": "green cube", "place": "bin"}, "put the green cube in the bin")

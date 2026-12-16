@@ -258,9 +258,12 @@ gives a page its microphone in a secure context only: `http://localhost`,
 the address of a forwarded port, is one; the machine's name or address with
 `http://` is not. In the notebook page of VS Code or Cursor the button is
 not shown (that page's policy allows an output images only), and a person at
-another computer types. Not measured: how Gemma hears a sentence after a
-browser's noise suppression and gain control; the suite's spoken tests send
-the recorded voice as a microphone delivers it. The notebook names the button
+another computer types. Measured with the real Gemma on the NPU
+(2026-12-16, one run of `tests/test_demo_notebook.py`): the recorded voice's
+"put the green cube in the bin", sent as the button sends it, was heard and
+the green cube ended in the bin. Not measured: how Gemma hears a sentence
+after a browser's noise suppression and gain control; the suite's spoken
+tests send the recorded voice as a microphone delivers it. The notebook names the button
 in section 2 and in a line its live cell prints.
 
 One thing the demo does and the batch runner does not: a command whose 400
@@ -570,7 +573,13 @@ twice for a person at another computer while its one test passed
 `tests/test_demo_notebook.py` runs it once on the machine itself, on a
 display, and once the way it failed: in the launcher's JupyterLab without a
 display, with the picture, a typed command and "stop everything" asked on
-JupyterLab's port only. Without a model,
+JupyterLab's port only. Since 2026-12-16 that second run also speaks a
+command the way the button "use this browser's microphone" sends one: the
+recorded voice says "put the green cube in the bin" in frames of 20 ms on a
+WebSocket to JupyterLab's port, the real Gemma has to hear it, and the green
+cube has to end in the bin, read from the browser's sound
+([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-browsers-microphone)). No
+browser is in that run. Without a model,
 `tests/test_meters_without_display.py` runs the start cell's own lines without
 a display, and `tests/test_demo_page_relay.py` asks the real JupyterLab for a
 page's picture and actions the way a browser on another computer does. With
@@ -604,8 +613,9 @@ detector and a stand-in for Gemma, up to the cube in the bin. Not in any
 automated test: the browser's own question whether the page may use the
 microphone, a real microphone, JupyterLab's drawing of a cell's output (the
 tests put the output's HTML into JupyterLab's page), a browser other than
-Firefox and Chromium, and the real Gemma hearing a sentence that came from a
-browser.
+Firefox and Chromium, and the real Gemma hearing a sentence that a browser
+captured (in the notebook's second run the recorded voice is sent as the
+button sends it, by the test itself).
 
 The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
 

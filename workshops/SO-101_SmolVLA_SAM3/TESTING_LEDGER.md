@@ -4816,8 +4816,9 @@ its time limit cut off and which are not counted. In the third row the two failu
 stream's bytes and the test of `BrowserSound.open`.
 
 **Not measured.** The real Gemma hearing a sentence that came from a browser:
-`tests/test_demo_notebook.py` was not run on this change (the user's demo
-held port 8082, and the run needs the user's permission). A browser other
+`tests/test_demo_notebook.py` was not run at commit `a2c12d1` (the user's
+demo held port 8082, and the run needs the user's permission; it was run
+afterwards: last section of this entry). A browser other
 than Firefox (Chromium was measured after the commit: next section). The
 browser's own permission question, and a real microphone
 with the browser's noise suppression and gain control. JupyterLab's drawing
@@ -4876,5 +4877,42 @@ picture does not load at its width within the script's 60 s) and the test of
 the stream's bytes.
 
 **Not measured.** `tests/test_demo_notebook.py`, whose kernel cell reads the
-stream and was changed with it, was not run. The notebook page of VS Code or
+stream and was changed with it, was not run at that commit (it was run
+afterwards: next section). The notebook page of VS Code or
 Cursor itself, Chrome and Edge as installed programs, and Safari.
+
+### The run with the real models: a sentence sent as the button sends it
+
+The second scenario of `tests/test_demo_notebook.py` was extended: after the
+typed command for the red cube it opens the WebSocket of the button on
+JupyterLab's port and sends the recorded voice's "put the green cube in the
+bin" (`SPOKEN`, the first of the live view's example commands) in frames of
+320 samples at the pace of their sample clock (`Speaker` in
+`tests/spoken_track.py`), followed by quiet frames, until the session reports
+one more command ended (`DemoSession.wait_results`). No browser is in this
+run. The user gave permission for the one run and stopped the demo that held
+port 8082 first.
+
+| Run | Start to end, exit | Command | Scenarios | Passed | Failed |
+|---|---|---|---|---|---|
+| `so101-spoken-1216-140852` (tmux) | 14:08:53 to about 14:13:55, exit 0 | `env -u DISPLAY -u SO101_DEMO_PAGE_ROUTE PYTHONPATH=src .venv/bin/python -m pytest tests/test_demo_notebook.py -k from_another_computer -v --tb=short -rA -s -p no:cacheprovider` (`/tmp/so101-remote-voice/so101-spoken-1216-140852.log`) | 1 | 1 | 0 |
+
+pytest's own time: 299.30 s. The file's other scenario was deselected. This
+is also the first run of that test's reader of the picture's stream as
+changed with `34fa82e`. The run's record line:
+
+`SPOKEN {"ended": true, "cube": "green", "in_bin_at_end": true, "said": ["you: put the red cube in the bin", "you: put the green cube in the bin  (3.03 s)"], "notes": ["listening to this machine's microphone; say a command", "picking the red cube", "red cube: placed, rule held at step 174; in the bin at the end: yes", "listening to the browser's microphone; say a command", "picking the green cube", "green cube: placed, rule held at step 215; in the bin at the end: yes"], "source": "browser", "error": null} (1341 frames of 20 ms sent)`
+
+So the real Gemma on the NPU (temperature 0.0) heard the sentence that
+arrived on the browser's connection, in a request of 3.03 s of wall-clock
+time from its sending to the end of reading its answer
+(`GemmaClient.last_total_s`, the figure the transcript shows), and the arm
+put the green cube into the bin; the session read the browser's sound (`"source": "browser"`), and
+1341 frames, 26.82 s of sound (1341 x 20 ms), were sent until the command had
+ended. It is one sample of one sentence. The same scenario without the spoken
+part took 118 s at 10:41 the same day; what the additional time of this run
+beyond the spoken command was spent on was not measured.
+
+**Still not measured.** A browser capturing a real microphone for the real
+Gemma: the browser's noise suppression and gain control, and its permission
+question.

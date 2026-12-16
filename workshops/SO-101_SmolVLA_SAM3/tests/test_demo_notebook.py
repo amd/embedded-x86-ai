@@ -25,6 +25,13 @@ browser reached the machine through JupyterLab's port only (the live view showed
 served"). The second test runs the notebook that way: the launcher's JupyterLab without a display, the cells
 run over its port as JupyterLab runs them, and the picture, a typed command and "stop everything" asked on
 that port only, at the address the cell's output names for a JupyterLab page.
+
+The same day the person's spoken command was not heard: the kernel had opened its own machine's microphone.
+The second test therefore also speaks a command the way that person's browser sends its microphone since
+(the live view's button, ``demo_view._microphone``): the suite's recorded voice, in frames of 20 ms at the
+pace of their sample clock, on a WebSocket to JupyterLab's port. Gemma has to hear it and the arm has to
+put that cube into the bin. The browser itself is not in this test: that its button captures and sends is
+``test_demo_view_in_firefox`` and ``test_demo_view_in_chromium``.
 """
 from __future__ import annotations
 
@@ -40,10 +47,13 @@ from urllib.parse import quote
 import pytest
 
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ROUTE
+from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS
 from so101_smolvla_sam3.models import load_models
 from so101_smolvla_sam3.sapien_config import SAPIEN_PYTHON, SAPIEN_SOURCE
 from so101_smolvla_sam3.voice.commands import voice_ready
-from test_demo_page_relay import Kernel, _next_frame, jupyterlab
+from so101_smolvla_sam3.voice.speech import SyntheticVoice
+from spoken_track import Speaker, monologue
+from test_demo_page_relay import RATE, SAMPLES, SOUND, Kernel, _next_frame, jupyterlab
 from test_notebooks_launcher import KERNEL, LAUNCHER, NOTEBOOKS, VENV, WORKSHOP, _environment
 from test_voice_notebook import _code_after, _errors, _gemma_answers, _printed
 
@@ -235,6 +245,27 @@ print("COMMAND " + json.dumps({
 }))
 '''
 
+# The command the second test speaks, after the typed one for the red cube: the first of the commands the
+# live view prints as examples, for the green cube.
+SPOKEN = EXAMPLE_COMMANDS[0]
+# What the second test asks the kernel before it speaks: how many commands have ended.
+RESULTS = 'print("RESULTS %d" % len(stack.session.results))'
+# And after it has spoken, while the browser's sound still comes: the session's own wait for one more
+# command's end (one bounded wait; the session is asked for a spoken command when Gemma has heard it, a
+# time this test does not know), then which cube it was for, what Gemma heard, and whose microphone the
+# session reads.
+SPOKEN_ENDED = '''
+import json
+_ended = stack.session.wait_results(%d, 300)
+print("SPOKEN " + json.dumps({
+    "ended": _ended, "cube": stack.session.results[-1]["cube"] if stack.session.results else None,
+    "in_bin_at_end": stack.session.results[-1]["in_bin_at_end"] if stack.session.results else None,
+    "said": [text for text, kind in stack.session.transcript if kind == "you"],
+    "notes": [text for text, kind in stack.session.transcript if kind == "note"],
+    "source": stack.session.voice.source, "error": stack.listener.error,
+}))
+'''
+
 
 def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view_is_reached_on_jupyterlabs_port(tmp_path):
     assert not _gemma_answers(), "something already answers on the Gemma port; stop it before this test"
@@ -275,6 +306,26 @@ def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view
             command = json.loads(ended["printed"].split("COMMAND ", 1)[1])
             assert command["ended"] and command["cube"] == "red", command
             print(ended["printed"].strip())
+
+            # A command spoken at the other computer, as the button "use this browser's microphone" sends
+            # it: on a WebSocket to JupyterLab's port, in the recorded voice.
+            before = int(kernel.run(RESULTS)["printed"].split("RESULTS ", 1)[1])
+            pcm, _ = monologue(SyntheticVoice(), [SPOKEN], RATE)
+            browser = server.socket(f"{page}/{SOUND}")
+            speaker = Speaker(browser.send_binary, pcm, RATE, SAMPLES)
+            try:
+                ended = kernel.run(SPOKEN_ENDED % (before + 1))
+            finally:
+                speaker.stop()
+                browser.close()
+            assert ended["error"] is None, ended["error"]
+            assert speaker.error is None, speaker.error  # the server took the sound to the end
+            spoken = json.loads(ended["printed"].split("SPOKEN ", 1)[1])
+            assert spoken["ended"] and spoken["cube"] == "green" and spoken["in_bin_at_end"], spoken
+            # Read from the browser's sound, not from this machine's microphone, and the picture said so.
+            assert spoken["source"] == "browser" and spoken["error"] is None, spoken
+            assert "listening to the browser's microphone; say a command" in spoken["notes"], spoken
+            print(ended["printed"].strip(), f"({speaker.frames} frames of 20 ms sent)")
 
             # "stop everything", as the stop cell's button sends it: the answer comes when all is stopped.
             with server.get(page + "/do?action=stop_everything&n=2", timeout=300) as answer:

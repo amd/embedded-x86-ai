@@ -3518,3 +3518,68 @@ Also in this turn, without damage: an edit of the testing ledger's opening parag
 No new entry, because they are the same mistakes. Status: corrected; the sentence of part (1) stays not verified beyond the summary, and the ledger's opening paragraph waits for the ledger's next full read.
 
 Amendment, 2026-12-14, after 10:54 (clock printed at 10:54:43, in the step before; this journal was read in full, lines 1 to 3,518, in the same turn, after the last summary), by the same session (Cursor agent, Claude Fable 5.2), on the user's order "commit with enough granularity and push", to the entry "Wrote a failure count into both ledgers from my notes instead of from the run's log" above and to its amendment of 2026-11-20 written after 22:09 (its lesson: after a summary a line may hold only what a command of the current turn has printed, and the check comes before the commit, not after it): the same again, in commit messages. I made four local commits of the port (`3502183`, `76c5729`, `b7e3083` and `57bd600`) whose messages hold figures and statements taken from the summary: how many recordings come from the reference, the seconds of the listening measurement, the counts of the cube test, the slowest command beside a second voice, what was not taken over from the reference. None of them had been printed in this turn before the commits were made. Checked afterwards, before any push, against today's entries of both ledgers (`workshops/SO-101_SmolVLA_SAM3/TESTING_LEDGER.md` from line 4235 and `DEVELOPMENT_LEDGER.md` from line 7893, read in this turn) and against the new section of `THIRD_PARTY_NOTICES.md`: every figure and statement is backed except one. The fourth message said that the slowest command comes "now after 2.99 s". 2.99 s is the second measurement run; the run with the final instructions gave 2.94 s (`TESTING_LEDGER.md:4342-4343`). Correction: the fourth commit's message was replaced with `git commit --amend` (the commit is now `6fdc5bc`) and gives 4.05 s, 2.99 s and 2.94 s with what each stands for. Nothing was pushed with the wrong sentence. Prevention as in the entry, made sharper: a commit message is written below the printed lines it quotes; the ledger entry it sums up is read in the same turn before `git commit`. Guard: card, item 5, a sentence added on this day. No new entry, because it is the same mistake. Status: corrected.
+
+
+## 2026-12-15 — The demo notebook's timing lines use "command" for two things and give 30 s that the cited ledger does not hold
+
+- **Agent/tool:** unknown (the line dates from commit `fec0597`, 2026-11-23); found by the Cursor agent
+- **Task:** The section "## Timing" of `workshops/SO-101_SmolVLA_SAM3/notebooks/pick_place_demo.ipynb`.
+- **Mistake:** Two adjacent lines read "One command takes about 30 s (400 simulation steps)" and "Gemma returns the command 1.2 to 1.8 s after the last word". In the first, "command" is the arm's whole pick; in the second it is the call Gemma writes. The first also gives 400 steps as the length of every command, and 30 s under the heading "Measured on this machine (`../TESTING_LEDGER.md`)".
+- **Evidence:** The user's correction at 23:00: the two lines are vague and lead to contradictions. `README.md:304` names what Gemma returns "the call (command, object, place)"; the code names the arm's run a pick (`pick_place.py:49`, `DEFAULT_STEPS_PER_PICK = 400`). Section 2 of the same notebook and `demo.py:48` (`GIVE_UP_AFTER = 1000`) let a command run to 1000 steps. The ledger has no row with 30 s for one command: `TESTING_LEDGER.md:3449-3450` gives about 0.8 s standing and 2.2 s moving per 50 steps, and row `demo-nb-warmcheck-224734` (line 3466) gives 81 s against 63 s for the notebook test with the one command. The ledger lines added by `fec0597` hold no 30 s either. 400 steps at the simulator's 30 control steps a second (`so101_sim/envs.py:848`) are 13.3 s, and the line does not say which clock its 30 s is on.
+- **Cause:** The figure was written without a ledger row behind it and kept through later edits of the cell; the word "command" was not checked against the sentence beside it.
+- **Correction:** Not made yet; the wording and the figure to state are the user's decision, asked in the same reply.
+- **Prevention:** A figure under a heading that cites a ledger is copied from a row of that ledger, with the clock it was measured on. Within one section one word names one thing: the user's sentence, Gemma's call and the arm's pick each keep their own word.
+- **Rule or skill updated:** None in this turn. The figure half is already in the global rule "Implementation discipline", item 6 (a row's cells are copied from its record), so the next step is a check, not a sentence: a test of the notebook's "## Timing" section, to be built with the correction.
+- **Status:** unresolved
+
+
+## 2026-12-15 — Amendment to "The demo notebook's timing lines use "command" for two things and give 30 s that the cited ledger does not hold"
+
+- **Agent/tool:** Cursor agent
+- **Task:** The correction of that entry, on the user's choice at 23:03 and the user's wording at 23:05 ("Gemma generates the robot command").
+- **Mistake:** None new; this closes the entry named in the heading.
+- **Evidence:** `tests/test_demo_notebook_text.py`: 2 scenarios, 0 passed, 2 failed on the old text; 2 passed, 0 failed after the edit (`PYTHONPATH=src .venv/bin/python -m pytest tests/test_demo_notebook_text.py`, 1.56 s, nothing started).
+- **Cause:** As in the entry.
+- **Correction:** The two lines now read: one pick takes the arm about 24 s of wall-clock time for its 400 simulation steps (a plan every 50 steps, about 0.8 s standing and 2.2 s moving, `TESTING_LEDGER.md:3449`), to 1000 steps at most; and Gemma generates the robot command 1.2 to 1.8 s after the last word (1.5 to 2.9 s beside a second voice), each range over the ten robot commands of one run (`TESTING_LEDGER.md:4343`). The 24 s is arithmetic on the ledger's figures, not a measured row. Section 2 of the notebook still says "A command runs for 400 simulation steps"; whether it follows is asked of the user.
+- **Prevention:** As in the entry.
+- **Rule or skill updated:** The check was built: `tests/test_demo_notebook_text.py` fails when the section states a number of seconds that is not one of the ledger's figures rounded to a tenth (or the product of the code's step counts and those figures), when the ledger no longer holds the sentence a figure comes from, and when "command" stands for anything but "robot command" in the section. No rule sentence was added.
+- **Status:** corrected
+
+
+## 2026-12-15 — Second amendment to "The demo notebook's timing lines use "command" for two things and give 30 s that the cited ledger does not hold"
+
+- **Agent/tool:** Cursor agent
+- **Task:** The user's word at 23:09: add rules about prose to the global rules (no vague or cryptic text, no contradictions, written for a software engineer who knows AI).
+- **Mistake:** None new. Two facts that the first amendment does not hold.
+- **Evidence:** `bash ~/.agents/scripts/install.sh` exit 0, "Global rules verified"; `tests/test_demo_notebook_text.py`: 3 scenarios, 3 passed, 0 failed; job `green-box-231152` in `workshops/SO-101_SmolVLA_SAM3/TESTING_LEDGER.md`.
+- **Cause:** As in the entry.
+- **Correction:** On the user's choice, section 2 of the notebook says "pick" for the arm's run as well, and the two places that said "the command it derived" say "the robot command it generated". The about 24 s in the notebook is open: a pick without the live view took 12.2 s from `submit` to idle in job `green-box-231152`, and no pick has been timed with the live view; the measurement is asked of the user.
+- **Prevention:** As in the entry.
+- **Rule or skill updated:** New global rule `~/.agents/rules/agent-prose.md` ("Prose rules"), projected by the installer to Claude Code, Codex, Cursor and OpenCode; its sections "No vague or cryptic text" and "No contradictions" carry this entry's lesson. The source is not committed. A third test, `test_the_whole_notebook_keeps_the_three_words_apart`, covers the whole notebook.
+- **Status:** corrected; the 24 s figure unresolved until it is measured
+
+
+## 2026-12-15 — Wrote a new test file over an existing one of the same name and lost its three tests for ten minutes
+
+- **Agent/tool:** Cursor agent
+- **Task:** A test for the section "## Timing" of `workshops/SO-101_SmolVLA_SAM3/notebooks/pick_place_demo.ipynb`.
+- **Mistake:** I wrote `tests/test_demo_notebook_text.py` with the file-writing tool as a new file. The file existed and is tracked: it held three tests (the README links, the section numbers and the one table, the six stages). My write replaced them with my tests. I then reported "2 scenarios" and later "3 scenarios" for that file, in my replies and in the two amendments above; those counts are of my tests alone.
+- **Evidence:** `git status --short` at 23:15 showed the file as ` M`, not `??`; `git diff --stat` showed 78 insertions and 87 deletions; `git show HEAD:workshops/SO-101_SmolVLA_SAM3/tests/test_demo_notebook_text.py` printed the three tests.
+- **Cause:** I looked for tests of the notebook's text only in `tests/test_demo_notebook.py` and `tests/test_setup_targets.py`, chose a file name, and did not check that the name was free.
+- **Correction:** The file was restored with `git restore --source=HEAD --worktree`; at the start of the session `git status` had not listed it as changed, so the committed text is the text I overwrote. My three tests were added below the three that were there, on the file's own helpers. `git diff --stat` now shows 74 insertions and no deletion. The file: 6 scenarios, 6 passed, 0 failed; the three new ones fail on the committed notebook's text.
+- **Prevention:** Before a file is created, its path is listed (`ls` or a file search); a path that exists is read and edited, not written whole. After a change, `git status --short` is read: a new file shows as `??`.
+- **Rule or skill updated:** None. The global rule "Implementation discipline", item 2, already says to search for existing implementations before adding new ones, and it was not followed. A check would be a hook that refuses a whole-file write to a tracked path the agent has not read; it was not built in this task.
+- **Status:** corrected
+
+
+## 2026-12-15 — Wrote "about 24 s" for a pick into the demo notebook from ledger figures of 2026-11-23; measured, a pick takes 11.3 to 11.7 s
+
+- **Agent/tool:** Cursor agent
+- **Task:** The correction of the demo notebook's section "## Timing" (this also closes what the second amendment above left open).
+- **Mistake:** I calculated "about 24 s" from the ledger's "about 0.8 s standing and 2.2 s moving per 50 steps" and wrote it under "Measured on this machine". I named it as arithmetic to the user, but not the date of those figures, 2026-11-23, and not in the notebook. I left "SAM 3 takes 0.3 s per camera", of the same date, beside it.
+- **Evidence:** Job `live-picks-232349` (`workshops/SO-101_SmolVLA_SAM3/TESTING_LEDGER.md`, section of 2026-12-15): three picks with the live view drawing took 11.3, 11.6 and 11.7 s of wall-clock time, and SAM 3 a mean of 0.12 s per camera over 48 outlines. Job `green-box-231152` had already shown 12.2 s without the live view.
+- **Cause:** I took the newest ledger sentence I found for the quantity as the present state, and did not ask how old it was or whether a later run had timed a pick.
+- **Correction:** The notebook states the measured 11.3 to 11.7 s and 0.12 s, each with what it was measured on. `tests/test_demo_notebook_text.py` now names the ledger sentence of each figure of the section, with the job and date in a comment, and no figure of the section is calculated any more: 6 scenarios, 6 passed, 0 failed. What changed between 2026-11-23 and today was not looked for.
+- **Prevention:** A figure taken from a ledger is reported with the date of its row. When the row is older than the last change to the code it measures, the figure is measured again before it is written into a document as the present state, or the document says its date.
+- **Rule or skill updated:** None. The global rule "Implementation discipline", item 6, already says to copy a row's cells with its date; I did not follow it. No check was built: the test ties each figure to a ledger sentence but cannot tell that the sentence is out of date.
+- **Status:** corrected

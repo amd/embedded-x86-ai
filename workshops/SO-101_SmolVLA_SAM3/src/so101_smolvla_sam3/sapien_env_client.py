@@ -23,6 +23,10 @@ from so101_smolvla_sam3.sapien_protocol import MAX_REQUEST_BYTES, Response, read
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# What the worker's environment does not get: the display (see where it is started).
+WORKER_WITHOUT = ("DISPLAY", "WAYLAND_DISPLAY")
+
+
 class SapienPolicyEnvironment:
     """Complete ``So101SimEnv`` owned by a persistent CPU subprocess."""
 
@@ -55,6 +59,11 @@ class SapienPolicyEnvironment:
         self.facts: dict[str, object] = {}
 
         env = os.environ.copy()
+        # The worker renders off screen and shows no window. With a display in its environment the
+        # Vulkan loader asks that display for DRI3, and one without it (Xvfb, X11 forwarded through
+        # SSH) makes it write "vulkan: No DRI3 support detected" to standard error at every scene.
+        for name in WORKER_WITHOUT:
+            env.pop(name, None)
         source_path = os.pathsep.join((str(ROOT / "src"), str(SAPIEN_SOURCE)))
         existing = env.get("PYTHONPATH")
         env["PYTHONPATH"] = (

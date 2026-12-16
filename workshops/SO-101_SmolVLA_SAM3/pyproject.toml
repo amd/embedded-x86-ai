@@ -30,7 +30,10 @@ dependencies = [
 test = ["pytest"]
 # The notebooks' kernel and JupyterLab (notebooks/run_notebooks.sh) and the notebook tests. The
 # demo notebook's live picture and controls need no package: so101_smolvla_sam3.demo_page serves them.
-notebooks = ["ipykernel", "jupyterlab", "nbconvert"]
+# ipywidgets is for tqdm, the progress bars of the Hugging Face libraries: in a kernel without it tqdm writes
+# "TqdmWarning: IProgress not found" to standard error, which a notebook shows as if something had gone wrong
+# (a fresh .venv on 2026-12-15; tests/test_demo_notebook.py asks for a start without standard error).
+notebooks = ["ipykernel", "ipywidgets", "jupyterlab", "nbconvert"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

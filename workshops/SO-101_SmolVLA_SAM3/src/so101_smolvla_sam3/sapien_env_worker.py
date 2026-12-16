@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import traceback
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -115,6 +116,11 @@ def _outline_maps(env) -> tuple[np.ndarray | None, np.ndarray | None]:
 def serve() -> None:
     protocol = os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+
+    # The simulator's Torch is PyPI's build for NVIDIA cards (the simulator's own requirement, torch>=2.6,
+    # names no index). On this machine it finds no NVIDIA library and says so when it counts devices; the
+    # twin runs on the processor (README.md, "Compute placement").
+    warnings.filterwarnings("ignore", message="Can't initialize NVML", category=UserWarning)
 
     import so101_smolvla_sam3.sapien_bin_env  # noqa: F401
     import so101_smolvla_sam3.sapien_stack_env  # noqa: F401

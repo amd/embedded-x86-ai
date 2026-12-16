@@ -479,3 +479,36 @@ def test_real_sapien_stacking_accepts_an_exact_training_episode_replay():
         )
     finally:
         env.close()
+
+
+def test_the_worker_gets_no_display_and_writes_no_line_about_dri3_or_nvml(monkeypatch, capfd):
+    """A notebook shows what a child process writes to standard error as if something had gone wrong.
+
+    The worker shows no window, so the client hands it no display: with one that has no DRI3 (Xvfb, X11
+    forwarded through SSH) the Vulkan loader wrote "No DRI3 support detected" at every scene. The
+    simulator's Torch, PyPI's build for NVIDIA cards, wrote "Can't initialize NVML" (both 2026-12-15)."""
+    from so101_smolvla_sam3 import sapien_env_client
+
+    handed = {}
+    real_popen = sapien_env_client.subprocess.Popen
+
+    def popen(command, **arguments):
+        if "--serve" in command:  # the worker; the client also asks git for the checkout's commit
+            handed.update(arguments["env"])
+        return real_popen(command, **arguments)
+
+    # A display that does not exist: the worker must not ask for it, so its being absent must not matter.
+    monkeypatch.setenv("DISPLAY", ":98765")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-98765")
+    monkeypatch.setattr(sapien_env_client.subprocess, "Popen", popen)
+    env = SapienPolicyEnvironment(horizon=2)
+    try:
+        first = env.reset(environment_seed=0)
+        env.step(first.state)
+    finally:
+        env.close()
+    assert "DISPLAY" not in handed and "WAYLAND_DISPLAY" not in handed
+    assert handed["PYTHONPATH"]  # the rest of the environment is handed on
+    # The simulator's own line about arguments it ignores in this task stays; these two are the machine's.
+    written = capfd.readouterr().err
+    assert "DRI3" not in written and "NVML" not in written, written

@@ -510,9 +510,11 @@ with the 40 mm cube and on 3 of 200 with the 20 mm cube
 
 On a second machine with the same processor, where the workshop was set up
 on 2026-12-15 with `make setup`
-([the ledger](TESTING_LEDGER.md#t-2026-12-15-setup-and-suite-on-a-second-machine)):
-543 tests, 521 passed, 21 skipped, 1 expected failure (the same), none
-failed, in 886 s. Skipped there: 11 tests of the `igpu` voice backend, whose
+([the ledger](TESTING_LEDGER.md#t-2026-12-15-setup-and-suite-on-a-second-machine)),
+the full run of 2026-12-16
+([the ledger](TESTING_LEDGER.md#t-2026-12-16-suite-on-the-second-machine)):
+546 tests, 524 passed, 21 skipped, 1 expected failure (the same), none
+failed, in 923 s. Skipped there: 11 tests of the `igpu` voice backend, whose
 `llama-server` `make setup` does not build while `backend = "npu"`, and 10
 tests of the utilization table, which need that machine's thresholds in
 `tests/utilization_machines.py`.

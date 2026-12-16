@@ -4522,3 +4522,31 @@ display; the `igpu` voice backend and the utilization table's tests on this
 machine; the suite on the tree as it is committed (the last run above is of
 the tree before the commits `ef023ff`, `30a7056` and `885c4e0` and before the
 example commands under the live view's controls).
+
+<a id="t-2026-12-16-suite-on-the-second-machine"></a>
+## 2026-12-16 — The whole suite on the second machine, tree `8cef769`: 524 of 524 passed, with 21 skipped and 1 expected failure
+
+The machine and the shell are those of the entry of 2026-12-15 above
+("Setup and the whole suite on a second machine"). `make check` at 08:13
+said "ready: the voice path, SAM 3, the SAPIEN twin and SmolVLA are in
+place", with its warning that the locked-memory limit is 3982 MiB. No other
+tmux session ran, nothing listened on ports 8082 and 8083, and the graphics
+were 0 % busy at the launch.
+
+| Job | Clock, exit | Command | Result |
+|---|---|---|---|
+| `so101-suite-1216-081407` (tmux) | 08:14:07 to 08:29:31, exit 0 | `env -u DISPLAY -u WAYLAND_DISPLAY make test` (`/tmp/so101-venv-run/so101-suite-1216-081407.log`); `make test` took its virtual display from `xvfb-run` | **524 scenarios ran, 524 passed, 0 failed**; beside them 21 skipped and 1 expected failure (546 collected); 923.24 s. Skipped: 11 tests of the `igpu` voice backend, 10 tests of the utilization table ("this machine is not in tests/utilization_machines.py"). The expected failure is `test_real_sapien_bin_task_does_not_place_the_cube_into_the_resting_hand`. `tests/test_demo_notebook.py`, which runs the demo notebook in a kernel with Gemma, SAM 3 and the SAPIEN twin, passed with the example commands under the live view's controls. |
+
+The tree was commit `8cef769` at the launch. Two files changed while the
+suite ran, between 08:19 and 08:21, when it was in `tests/test_gemma_*.py`:
+in `notebooks/pick_place_demo.ipynb` the section "## Prerequisites" was moved
+to the front of the first cell (the file was written three times: moved,
+back as committed, moved), and `tests/test_setup_targets.py` got one more
+assertion, that the section is each notebook's first. `tests/test_demo_notebook.py`
+and `tests/test_demo_notebook_text.py` had run before that, on the notebook as
+committed; `tests/test_setup_targets.py` ran after it, on the moved one.
+Another job's tmux session, `carclaw-unit-20261216_082552`, started on the
+machine at 08:25:52; what it used was not looked at.
+
+Not measured: the `igpu` voice backend and the utilization table's tests on
+this machine, and the suite on a desktop's display.

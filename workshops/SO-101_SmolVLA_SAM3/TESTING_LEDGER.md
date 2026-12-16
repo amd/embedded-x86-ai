@@ -4550,3 +4550,54 @@ machine at 08:25:52; what it used was not looked at.
 
 Not measured: the `igpu` voice backend and the utilization table's tests on
 this machine, and the suite on a desktop's display.
+
+## 2026-12-16 — The live view in a browser on another computer: what failed, the relay's tests, the output's script in Chromium
+
+**What failed.** `notebooks/run_notebooks.sh` was started in a terminal of
+Cursor connected to the machine over SSH (the terminal's `BROWSER` is the
+editor's helper, which opens the address in the browser of the editor's
+computer and forwards the server's port). In that JupyterLab the demo
+notebook failed twice:
+
+1. The first code cell ended with `RuntimeError: ... no DISPLAY`: the kernel
+   has no display there, and the cell opened the utilization and power table
+   unguarded. Corrected in commit `aee0bc7`.
+2. With that corrected, the live view showed its text "The picture is not
+   being served: run the live cell again." The output's picture pointed at
+   `http://127.0.0.1:38425/<token>/picture`, the kernel's page on the machine.
+   Asked from Cursor's own browser tab, which runs on the editor's computer:
+   `http://127.0.0.1:8888/api` answered `{"version": "2.21.2"}`, the
+   notebooks' server; `http://127.0.0.1:38425/picture` gave
+   `ERR_CONNECTION_REFUSED`. On the machine itself the same address answered
+   (status 404 without the token). So the page served, and the browser could
+   not reach it.
+
+**Why the notebook's own test passed.** `tests/test_demo_notebook.py` runs the
+notebook with `jupyter nbconvert --execute`, without a browser, on a display
+(its line 115 requires one; `make test` gives a virtual one). It reads the
+picture from inside the kernel (`_first_picture`), so on the kernel's
+machine, and checks the output only for the text `<img src="http://127.0.0.1:`.
+
+**The correction.** The notebooks' server relays the page
+(`notebook_server.DemoPageRelay`), and in a JupyterLab page the output asks
+that server (`demo_view._address`).
+
+| What was run | Result |
+|---|---|
+| `PYTHONPATH=src .venv/bin/python -m pytest tests/test_demo_page_relay.py tests/test_demo.py tests/test_demo_notebook_text.py tests/test_setup_targets.py tests/test_meters_without_display.py tests/test_notebooks_launcher.py -k "not make_setup_sapien"` (`/tmp/so101-relay/related-1.log`), 64 s, no model | **66 scenarios ran, 66 passed, 0 failed**; 1 was left out: `test_make_setup_sapien_sets_up_the_twin_when_its_checkout_is_missing` moves the simulator's checkout aside, and a demo was running on it |
+| `tests/test_demo_page_relay.py::test_when_the_browser_goes_the_server_ends_its_connection_to_the_page` with the relay's close of its connection to the page removed | 1 scenario, 0 passed, 1 failed, as it has to |
+| The view's own output (`DemoView.html()` and the stop button, made with the relay's variable set) loaded in Cursor's browser tab, Chromium 148.0.7778.280, once in a page with an element `jupyter-config-data` whose `baseUrl` is `/base/` and once in a page without it; the addresses read from the picture and from a press of each button and Enter in the text box | With the element: the picture and all four actions asked `/base/so101-demo-page/<port>/<token>/...`. Without it: all five asked `http://127.0.0.1:<port>/<token>/...` |
+
+The eight tests of `tests/test_demo_page_relay.py` start the real JupyterLab
+through the launcher and ask on its port only, signed in by its cookie: the
+picture frame by frame, a typed command and a button, the refusals (not
+signed in, a wrong token, another address, a port without a page), the end of
+the connection when the browser goes, a page made in a kernel that this
+server started, and that JupyterLab's page carries `jupyter-config-data` with
+`baseUrl`.
+
+Not measured: the live view in a real JupyterLab page in a browser on another
+computer, which needs the JupyterLab that was running to be started again;
+the demo notebook's run in its kernel (`tests/test_demo_notebook.py`) after
+both corrections; the notebook page of VS Code or Cursor connected to another
+machine.

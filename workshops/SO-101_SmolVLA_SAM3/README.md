@@ -215,10 +215,21 @@ editor window: the editor draws the output again there and it connects again.
 from a running kernel, and until 2026-12-01 the picture and the "stop
 everything" button vanished on such a move while the demo ran on.) Running
 the live cell a second time is safe: it shows the same picture again and
-opens no second microphone. With the editor connected to another machine, the
-editor has to forward the server's port to yours (VS Code does that by itself
-for a port a notebook's kernel opens, when its port forwarding is on); not
-tried here.
+opens no second microphone.
+
+That server's address, 127.0.0.1, is the machine the kernel runs on, and a
+browser on another computer does not reach it there (2026-12-16: JupyterLab
+started in a terminal of an editor connected over SSH; the live view showed
+"The picture is not being served"). So the JupyterLab that
+`notebooks/run_notebooks.sh` starts relays it: in a JupyterLab page the output
+asks JupyterLab's own server for the picture and the actions, and that server
+passes them on (`DemoPageRelay` in `src/so101_smolvla_sam3/notebook_server.py`,
+for a signed-in user only). A browser on another computer therefore needs the
+one port it already shows JupyterLab through. In the notebook page of VS Code
+or Cursor the output asks the kernel's server itself; with the editor
+connected to another machine, the editor has to forward that server's port to
+yours, which was not tried here. The microphone is in every case the one of
+the machine the kernel runs on; without one, commands are typed.
 
 One thing the demo does and the batch runner does not: a command whose 400
 steps end while the cube is still in the gripper goes on until the

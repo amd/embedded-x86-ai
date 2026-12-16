@@ -13,7 +13,9 @@ time, so "no microphone signal" appears even when nothing else changes.
 
 What the cell shows is an ordinary HTML output: an image whose address is the
 page's stream, a text box and two buttons that ask the page for an action, and
-under them a line of example commands (``EXAMPLE_COMMANDS``). No
+under them a line of example commands (``EXAMPLE_COMMANDS``). In a JupyterLab
+page of the notebooks' server the output asks that server, which relays the page
+(``_address``), so the view also works in a browser on another computer. No
 notebook widget is used, so the picture and the controls are still there, and
 live, after the notebook was moved into another window (``demo_page`` says why
 widgets were not). The cell that shows the view returns at once. So does the
@@ -27,6 +29,7 @@ the same page, so an output shown earlier keeps working.
 
 from __future__ import annotations
 
+import base64
 import threading
 import time
 from html import escape
@@ -35,13 +38,34 @@ from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
 from so101_smolvla_sam3.cube_commands import TEMPLATES
 from so101_smolvla_sam3.demo import DemoSession
 from so101_smolvla_sam3.demo_console import FRAME_SHAPE, SILENT_AFTER_S, compose, jpeg
-from so101_smolvla_sam3.demo_page import DemoPage
+from so101_smolvla_sam3.demo_page import PIXEL, DemoPage
 
 
-def _asks(url: str) -> str:
-    """Script for an HTML attribute: ask the page for ``url`` as an image (the one request the
+# The page's one-pixel image as an address that holds its own data. The picture starts as this when the
+# page is relayed: its loading runs the script that chooses the picture's address.
+_PIXEL = "data:image/gif;base64," + base64.b64encode(PIXEL).decode("ascii")
+
+
+def _address(page: DemoPage, path: str) -> str:
+    """Script, for an HTML attribute, that gives the address of ``path`` on the page.
+
+    Without a relay that is the page's own address on 127.0.0.1 of the kernel's machine, written out.
+    With one (``DemoPage.relayed``) the script chooses where the output is drawn: a JupyterLab page
+    carries its server's settings in the element ``jupyter-config-data``, and there the address is
+    the relay's on that server, which also a browser on another computer reaches. A page without the
+    element is the notebook page of VS Code or Cursor, which gets the page's own address."""
+    if page.relayed is None:
+        return f"'{page.base}{path}'"
+    return (
+        f"(function(c){{return c?JSON.parse(c.textContent).baseUrl+'{page.relayed}':'{page.base}'}})"
+        f"(document.getElementById('jupyter-config-data'))+'{path}'"
+    )
+
+
+def _asks(page: DemoPage, action: str) -> str:
+    """Script for an HTML attribute: ask the page for ``action`` as an image (the one request the
     notebook page's policy lets an output make to a local server). The number makes each ask new."""
-    return f"new Image().src='{url}&n='+Date.now()"
+    return f"new Image().src={_address(page, f'/do?action={action}&n=')}+Date.now()"
 
 
 # The controls in the editor's own colours (the variables a VS Code or Cursor page defines), with
@@ -83,22 +107,28 @@ class DemoView:
     def html(self) -> str:
         """The cell's output: the picture, the text box, "new layout" and "stop", and under them a
         line of example commands."""
-        base = self.page.base
+        page = self.page
         examples = ", ".join(f"&ldquo;{escape(sentence)}&rdquo;" for sentence in EXAMPLE_COMMANDS)
         cubes = f"{', '.join(BIN_CUBE_COLORS[:-1])} or {BIN_CUBE_COLORS[-1]}"
         typed = (
             "if(event.key==='Enter'&&this.value.trim()){"
-            f"new Image().src='{base}/do?action=command&text='+encodeURIComponent(this.value)+'&n='+Date.now();"
+            f"new Image().src={_address(page, '/do?action=command&text=')}+encodeURIComponent(this.value)+'&n='+Date.now();"
             "this.value=''}"
         )
+        if page.relayed is None:
+            source = f'src="{page.base}/picture"'
+        else:
+            # The address is chosen where the output is drawn, so by a script: the picture starts as
+            # one pixel, and its loading sets the address once.
+            source = f'src="{_PIXEL}" onload="this.onload=null;this.src={_address(page, "/picture")}"'
         return (
             '<div style="font-family:sans-serif">'
-            f'<img src="{base}/picture" width="{FRAME_SHAPE[1]}" style="max-width:100%;display:block" '
+            f'<img {source} width="{FRAME_SHAPE[1]}" style="max-width:100%;display:block" '
             'alt="The picture is not being served: run the live cell again.">'
             '<div style="margin-top:6px">'
             f'<input type="text" placeholder="type a command, then Enter" style="width:420px;{_BOX}" onkeydown="{typed}"> '
-            f'<button style="{_BUTTON}" onclick="{_asks(self.page.url("new_layout"))}">new layout</button> '
-            f'<button style="{_BUTTON}" onclick="{_asks(self.page.url("stop"))}">stop</button>'
+            f'<button style="{_BUTTON}" onclick="{_asks(page, "new_layout")}">new layout</button> '
+            f'<button style="{_BUTTON}" onclick="{_asks(page, "stop")}">stop</button>'
             "</div>"
             '<div style="margin-top:6px;opacity:0.8">'
             f"Say or type which cube goes into the bin, in your own words. For example: {examples}. "
@@ -192,12 +222,13 @@ class StopControl:
         self.done = False
         self.said = ""  # what the stop reported, once pressed
         self.url = view.page.url("stop_everything")
+        self._asks = _asks(view.page, "stop_everything")
         view.page.on("stop_everything", self._pressed)
 
     def show(self) -> "StopControl":
         from IPython.display import HTML, display
 
-        pressed = _asks(self.url) + ";this.disabled=true;this.textContent='stopping everything'"
+        pressed = self._asks + ";this.disabled=true;this.textContent='stopping everything'"
         display(HTML(f'<button style="{_BUTTON}" onclick="{pressed}">stop everything</button>'))
         return self
 

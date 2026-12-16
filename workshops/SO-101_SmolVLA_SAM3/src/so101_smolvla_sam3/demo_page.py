@@ -22,6 +22,11 @@ Tried in Chrome under that policy on 2026-12-01: the stream shows, the image req
 The server listens on 127.0.0.1 only, on a port the system picks, and every address starts with a
 random token, so that another page in a browser cannot send the arm a command by guessing.
 
+127.0.0.1 is the machine the kernel runs on. A browser on another computer, which shows JupyterLab
+through one forwarded port, does not reach this server there. The JupyterLab that
+``notebooks/run_notebooks.sh`` starts relays it (``notebook_server.DemoPageRelay``): ``relayed`` is this
+page's address on that server, and an output in a JupyterLab page asks there (``demo_view``).
+
 Nothing here sleeps: a stream blocks on a condition that ``show`` and ``close`` notify. Each
 connection is sent the newest frame only; one that is slow misses frames and holds none back.
 """
@@ -29,6 +34,7 @@ connection is sent the newest frame only; one that is slow misses frames and hol
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +44,10 @@ from urllib.parse import parse_qs, urlsplit
 logger = logging.getLogger(__name__)
 
 BOUNDARY = b"frame"
+# The notebooks' server relays a page under this first part of the address (notebook_server.DemoPageRelay)
+# and says so to the kernels it starts by this variable, whose value is that part.
+RELAY_ROUTE = "so101-demo-page"
+RELAY_ENV = "SO101_DEMO_PAGE_ROUTE"
 # A GIF of one pixel: the answer to an action, which the page asks for as an image.
 PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b")
 
@@ -123,9 +133,21 @@ class DemoPage:
         self._thread.start()
 
     @property
+    def port(self) -> int:
+        return self._server.server_address[1]
+
+    @property
     def base(self) -> str:
         """Where the page is, token included: ``http://127.0.0.1:<port>/<token>``."""
-        return f"http://127.0.0.1:{self._server.server_address[1]}/{self.token}"
+        return f"http://127.0.0.1:{self.port}/{self.token}"
+
+    @property
+    def relayed(self) -> str | None:
+        """This page's address on the notebooks' server, after that server's own base address:
+        ``so101-demo-page/<port>/<token>``. None when the server that started this kernel does not relay
+        (a kernel of VS Code or Cursor, or of a JupyterLab not started by ``run_notebooks.sh``)."""
+        route = os.environ.get(RELAY_ENV)
+        return f"{route}/{self.port}/{self.token}" if route else None
 
     def url(self, action: str) -> str:
         return f"{self.base}/do?action={action}"

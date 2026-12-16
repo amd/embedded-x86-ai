@@ -111,7 +111,11 @@ echo "Starting JupyterLab in $HERE (kernel: $KERNEL_DISPLAY)"
 # JupyterLab prints its address before it listens. The workshop's own server
 # extension (so101_smolvla_sam3.notebook_server) logs one line once it does:
 # "The notebooks' server listens on port N". A program that connects waits
-# for that line. The extension is found on the workshop's package path.
+# for that line. The extension also relays the live demo's page, which a
+# notebook's kernel serves on 127.0.0.1 of this machine: a browser on another
+# computer, which reaches JupyterLab through this one port, gets the demo's
+# picture and controls through it. The extension is found on the workshop's
+# package path.
 export PYTHONPATH="$WORKSHOP/src${PYTHONPATH:+:$PYTHONPATH}"
 exec "$VENV/bin/jupyter" lab --ServerApp.root_dir="$HERE" --port "$PORT" \
   --MultiKernelManager.default_kernel_name="$KERNEL_NAME" \

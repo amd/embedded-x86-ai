@@ -3,6 +3,30 @@
 Two separate simulated SO-101 environments evaluate a SmolVLA checkpoint
 fine-tuned in the upstream SAPIEN training environment.
 
+## Quick start
+
+On Ubuntu 24.04 with an AMD Ryzen AI Max+ (the integrated graphics `gfx1151` and the NPU) and the NPU driver:
+
+```bash
+cd workshops/SO-101_SmolVLA_SAM3
+make install-flm   # once: FastFlowLM, the NPU's Gemma 4 runtime. Asks for your sudo password; log out and in after it
+make setup         # everything else the tests and the notebooks need; run it again any time, it skips what is done
+make notebooks     # the notebooks in JupyterLab (runs make setup first)
+make test          # the automated tests
+```
+
+`make setup` builds SAM 3's model once on the integrated graphics and needs about 36 GB of disk (measured on
+2026-12-15: the three Python environments 15 GB, Gemma 4's model 8.5 GB, SAM 3's weights and compiled model 10 GB,
+SmolVLA's checkpoint and its language model 3 GB). It refuses to start a first setup with less than 45 GB free. On that
+day the run that set up SAM 3 took 25 minutes, with the Python environment, Gemma's model and the SAPIEN twin already
+in place; a whole first run was not timed. A run with everything in place takes about 25 seconds. `make check` says in
+seconds what is set up and what is missing, and `make help` lists the targets.
+
+**In VS Code or Cursor** open this folder. Opening it runs `make open-check` in a terminal tab: it registers the notebooks'
+kernel when `.venv` exists and says what is missing. It never starts the long setup; run `make setup` (or the task
+"SO-101 setup") once. Then open a notebook and select the kernel **SO-101 SmolVLA notebooks**. A notebook whose
+setup is missing, or still running, says so in its first cell and names the command to run.
+
 ## Models evaluated
 
 What works and what does not, model by model, is in `RESEARCH.md`, section
@@ -406,71 +430,25 @@ The `igpu` voice backend is on another release because it is not a Python packag
 
 The pins come from the [ROCm 10.1.0 pip install](https://rocm.docs.amd.com/en/docs-10.1.0/install/rocm.html) and the [PyTorch for ROCm 10.1.0](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html?rocm-ver=10.1.0) page for gfx1151. The constraint file keeps those wheels when LeRobot is installed.
 
-```bash
-uv venv --python 3.12 .venv
-# --prerelease=allow: the torchvision pin is a pre-release (0.29.0a0), and its
-# device package is one too. Without the option uv refuses that package and
-# installs nothing ("pre-releases weren't enabled", uv 0.11.29).
-uv pip install --python .venv/bin/python --prerelease=allow \
-  --index-url https://stable.repo.amd.com/rocm/whl-next/ \
-  "rocm[libraries,device-gfx1151]==10.1.0" \
-  "torch[device-gfx1151]==2.14.0+rocm10.1.0" \
-  "torchvision[device-gfx1151]==0.29.0a0+rocm10.1.0" \
-  "torchaudio==2.11.0.3+rocm10.1.0"
+`make setup` runs these steps, each a make target of its own that skips what is done:
 
-# The file is replaced only when the versions could be read. If the install
-# above failed, it stays as it is in git, and the LeRobot install below then
-# fails on those pins instead of fetching the PyPI torch with the NVIDIA CUDA stack.
-.venv/bin/python - <<'PY' > constraints.new && mv constraints.new constraints.txt
-import importlib.metadata as m
-for pkg in ("torch", "torchvision", "torchaudio", "numpy", "triton"):
-    print(f"{pkg}=={m.version(pkg)}")
-PY
+| Target | What it does |
+|---|---|
+| `make setup-env` | `scripts/setup_env.sh`: `.venv` with the ROCm 10.1.0 packages and Torch for gfx1151 (from AMD's index; `--prerelease=allow`, because the torchvision pin 0.29.0a0 and its device package are pre-releases), LeRobot held to `constraints.txt` (without the pins uv takes the PyPI Torch with NVIDIA's CUDA stack), Qt 6 for the utilization table, the packages of `pyproject.toml` (MuJoCo, PyYAML, the voice and notebook packages, pytest), and a check that Torch sees the graphics. |
+| `make setup-voice` | `scripts/setup_voice.sh`, for the backend of `configs/models.toml`. `npu` (the default): FastFlowLM 1.0.10 or later, which `make install-flm` installs, and its Gemma 4 model in `~/.config/flm/models` (9 GB; `FLM_MODEL_PATH` moves the base folder `~/.config/flm`). `igpu`: llama.cpp built with HIP under `third_party/` against the system ROCm 10.2.0 for this machine's graphics, and the two Gemma files in the Hugging Face cache. No model is stored in the workshop. `--check` only says what is missing; `--backend igpu\|npu` sets up the other one. |
+| `make setup-sapien` | `scripts/setup_sapien_env.sh`: the SAPIEN twin's source in `third_party/` and `.venv-sapien`. |
+| `make setup-motion` | `scripts/setup_motion.sh`: the SmolVLA checkpoint of `configs/models.toml` (`[motion]`, 1 GB) and the language model its config names (`HuggingFaceTB/SmolVLM2-500M-Video-Instruct`) in the Hugging Face cache. |
+| `make setup-sam3` | `scripts/setup_sam3_ref.sh`: the SAM 3 reference at the commit of `configs/models.toml`, its weights (`facebook/sam3` is gated: accept Meta's SAM License at huggingface.co/facebook/sam3 and sign in with `hf auth login`), `.venv-sam3` (`scripts/setup_sam3_env.sh`), and the model compiled once for this machine's graphics at 504 pixels, which needs the performance power profile (it sets it with `powerprofilesctl`). |
+| `make setup-kernel` | The notebooks' kernel, "SO-101 SmolVLA notebooks": a file under `~/.local/share/jupyter/kernels` that names this `.venv` and `src/`. It stays through restarts of the machine and a rebuilt `.venv`. |
 
-export UV_OVERRIDE="$PWD/constraints.txt"
-export PIP_CONSTRAINT="$PWD/constraints.txt"
-uv pip install --python .venv/bin/python "lerobot[smolvla,training]"
+The pins come from the [ROCm 10.1.0 pip install](https://rocm.docs.amd.com/en/docs-10.1.0/install/rocm.html) and the [PyTorch for ROCm 10.1.0](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html?rocm-ver=10.1.0) page for gfx1151. `make setup` keeps its status in `.setup/status.json` (which step it is at) and its log in `.setup/setup.log`; the notebooks read the status, and only one setup runs at a time.
 
-.venv/bin/python -m rocm_sdk test
-.venv/bin/python -c "import torch, torchvision; assert torch.version.hip; assert '+rocm' in torchvision.__version__; assert torch.cuda.is_available()"
-
-# The utilization and power table (section below) draws with Qt 6.
-uv pip install --python .venv/bin/python "PySide6-Essentials==6.12.0"
-
-# The workshop's own packages, read from pyproject.toml: MuJoCo (the one-cube twin; every
-# program here imports it, the demo notebook too), PyYAML and the others it lists, and
-# pytest for the Tests section. Neither the ROCm wheels nor LeRobot bring MuJoCo or pytest.
-uv pip install --python .venv/bin/python -r pyproject.toml --extra test
-
-# The Gemma 4 voice path (src/so101_smolvla_sam3/voice; the model and where it runs in
-# configs/models.toml, the rest of its settings in configs/voice.toml): the
-# packages into .venv (requests, scipy, sounddevice, onnxruntime, silero-vad with its model,
-# huggingface_hub; ipykernel, jupyterlab and nbconvert for the notebooks), then the backend
-# of the settings. npu (the default): FastFlowLM 1.0.10 or later must be installed first
-# (the Ubuntu 24.04 .deb of https://github.com/ROCm/FastFlowLM/releases) with the NPU driver
-# (workshops/ryzen-ai-always-on/README.md, the XRT section); the script pulls the Gemma 4
-# model into FastFlowLM's store (~/.config/flm/models). igpu: llama.cpp built with HIP under
-# third_party/ against the system ROCm 10.2.0, for this machine's own graphics target
-# (both named in configs/models.toml), the two Gemma files into the Hugging Face cache
-# (~/.cache/huggingface).
-# No model is stored in the workshop. Runs again without redoing what is done; --check only
-# says what is missing; --backend igpu|npu sets up the other backend.
-./scripts/setup_voice.sh
-
-# The notebooks' kernel, "SO-101 SmolVLA notebooks": registered once per user account, as a
-# file under ~/.local/share/jupyter/kernels that names this .venv and src/. It stays through
-# restarts of the machine and a rebuilt .venv. The same command sets up the SAPIEN twin
-# (scripts/setup_sapien_env.sh) when it is missing. Nothing has to be run again after a
-# restart of the machine.
-./notebooks/run_notebooks.sh --kernel-only
-```
 
 The voice notebook, `notebooks/voice_control_test.ipynb`, runs in this same
 environment; `notebooks/run_notebooks.sh` registers its kernel and starts
 JupyterLab there.
 
-`constraints.txt` is in git with the three Torch pins. The command above
-writes it again for your machine and adds the versions of numpy and triton.
+`constraints.txt` is in git with the pins of Torch, torchvision, torchaudio, numpy and triton; `make setup-env` reads them.
 
 What the three-cube use case and the live demo need beside this:
 
@@ -483,19 +461,18 @@ What the three-cube use case and the live demo need beside this:
   `llama-liquid-audio-server`; the first lines of
   `src/so101_smolvla_sam3/voice/make_voice.py` say how). No script here sets
   that server up.
-- **The SAPIEN twin**: `./scripts/setup_sapien_env.sh` (section
+- **The SAPIEN twin**: `make setup-sapien` (section
   [SAPIEN policy backend](#sapien-policy-backend)). The simulator's source is
   checked out in the workshop, under `third_party/` (not in git), where a
-  restart of the machine leaves it; `notebooks/run_notebooks.sh` runs that
-  script when the checkout or `.venv-sapien` is missing.
-- **SAM 3**: the reference `sam3-tracker-rocm` v0.4.0-rc1, checked out where
-  the `[outlines]` section of `configs/models.toml` says
-  (`~/GitHub/sam3-tracker-rocm-v0.4.0-rc1`) and at the commit named there.
-  `./scripts/setup_sam3_env.sh` builds its Python environment, `.venv-sam3`,
-  without Docker, on ROCm 10.1.0 with MIGraphX 2.18.0
-  ([why](#which-rocm-release-each-part-runs-on)). The model then has to be compiled once for this machine's
-  graphics, at 504 pixels; the build's commands, what failed first and the fix
-  are in `TESTING_LEDGER.md`,
+  restart of the machine leaves it.
+- **SAM 3**: `make setup-sam3` checks out the reference `sam3-tracker-rocm`
+  v0.4.0-rc1 where the `[outlines]` section of `configs/models.toml` says
+  (`~/GitHub/sam3-tracker-rocm-v0.4.0-rc1`) at the commit named there, links
+  the weights, builds its Python environment, `.venv-sam3`, without Docker, on
+  ROCm 10.1.0 with MIGraphX 2.18.0
+  ([why](#which-rocm-release-each-part-runs-on)), and compiles the model once
+  for this machine's graphics, at 504 pixels; the build's commands, what failed
+  first and the fix are in `TESTING_LEDGER.md`,
   ["The fast SAM 3 model built"](TESTING_LEDGER.md#t-2026-11-22-fast-sam3-built).
   `scripts/run_sam3_reference.sh` is how every command of the reference is
   run.
@@ -503,6 +480,7 @@ What the three-cube use case and the live demo need beside this:
 ## Tests
 
 ```bash
+make test   # which runs, on $DISPLAY (:0 if unset; a virtual display from xvfb-run if there is no desktop):
 env DISPLAY=:0 PYTHONPATH=src .venv/bin/python -m pytest tests -v --tb=short -rA -s
 ```
 

@@ -4626,3 +4626,31 @@ Not measured: this test on the tree before the two corrections (`aee0bc7`,
 `cded5c6`), where the start cell and then the picture's address have to fail
 it; the first test of the file, on a display, after the corrections; the live
 view as a browser draws it.
+
+<a id="t-2026-12-16-the-two-errors-put-back"></a>
+## 2026-12-16 — The two errors of the demo notebook put back, one at a time: the tests fail on each
+
+The question: do the tests added on 2026-12-16 fail when an error of that day
+comes back? Each error was put back into a copy of the workshop as committed
+(`git archive` of `314dab7` in `/tmp/so101-mutants/tree`, with links to the
+workshop's `.venv`, `.venv-sam3`, `.venv-sapien` and `third_party`), one at a
+time, by `/tmp/so101-mutants/mutate.py`, and the test file for it was run
+there: `env -u SO101_DEMO_PAGE_ROUTE MAKE=true PYTHONPATH=src .venv/bin/python -m pytest <file> -q --tb=line -rfE`
+(`MAKE=true`: the launcher does not run `make setup` in the copy). No model
+ran. The copy unchanged, both files: 13 scenarios ran, 13 passed, 0 failed.
+
+| What was put back | Test file | Ran | Passed | Failed | Which |
+|---|---|---:|---:|---:|---|
+| Error 1: the notebook's start cell calls `open_meters()` unguarded, as before `aee0bc7` | `tests/test_meters_without_display.py` | 5 | 3 | 2 | the two that run the start cell's own lines, without a display and with the table shown |
+| Error 2: the output names the kernel's page on 127.0.0.1 only (`demo_view._address` without its choice) | `tests/test_demo_page_relay.py` | 8 | 7 | 1 | the test of the output's script |
+| Error 2: the notebooks' server has no relay (`DemoPageRelay` not added) | the same | 8 | 3 | 5 | the picture, the typed command, the refusals, the browser that goes, the kernel's page |
+| Error 2: the server does not tell its kernels of the relay (`SO101_DEMO_PAGE_ROUTE` not set) | the same | 8 | 7 | 1 | the kernel's page |
+| Error 2: `run_notebooks.sh` does not enable the extension | the same | 8 | 2 | 6 | every test that needs the server: its start is not announced within 60 s |
+
+The logs are `/tmp/so101-mutants/<what>.log`; the copy was put back after the
+last one.
+
+Not measured: the second test of `tests/test_demo_notebook.py`, which runs the
+whole notebook with the real models, on a copy with an error put back. On
+error 1 its assertion that the start cell ends without an error has to fail,
+on error 2 its search for the relay's address in the live cell's output.

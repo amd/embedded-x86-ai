@@ -532,6 +532,20 @@ failed, in 923 s. Skipped there: 11 tests of the `igpu` voice backend, whose
 tests of the utilization table, which need that machine's thresholds in
 `tests/utilization_machines.py`.
 
+The demo notebook is run in two situations, because on 2026-12-16 it failed
+twice for a person at another computer while its one test passed
+([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-two-errors-put-back)).
+`tests/test_demo_notebook.py` runs it once on the machine itself, on a
+display, and once the way it failed: in the launcher's JupyterLab without a
+display, with the picture, a typed command and "stop everything" asked on
+JupyterLab's port only. Without a model,
+`tests/test_meters_without_display.py` runs the start cell's own lines without
+a display, and `tests/test_demo_page_relay.py` asks the real JupyterLab for a
+page's picture and actions the way a browser on another computer does. With
+either error put back, these two files fail. No test has a browser in it:
+that the output's script chooses the right address was run once in Chromium
+and is held to its text since.
+
 The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
 
 - the spoken cube test, on the NPU and on the integrated graphics: with the

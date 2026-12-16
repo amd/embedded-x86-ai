@@ -106,11 +106,14 @@ class DemoPage:
                 sent = 0
                 with page._changed:
                     page.streams += 1
-                # The line that separates two frames. It is sent before the first frame and then at
-                # once after each one, not with the frame that follows: Firefox draws a frame when
-                # the line after it has arrived (Firefox 161, 2026-12-16), so that a frame after
-                # which none comes, like the one that says "stopped", was never drawn there.
-                between = b"--" + BOUNDARY + b"\r\n"
+                # What stands between two frames: the line that separates them and the head of the
+                # next part. It is sent before the first frame and then at once after each one, not
+                # with the frame that follows. A browser draws a frame when what follows it has
+                # arrived: Firefox at the line, Chromium at the head of the next part (Firefox 161
+                # and Chrome for Testing 158, 2026-12-16). Sent with the next frame, as until then,
+                # it left every picture one frame late and the last one, which says "stopped",
+                # never drawn. So a part carries no length: the head is sent before its frame exists.
+                between = b"--" + BOUNDARY + b"\r\nContent-Type: image/jpeg\r\n\r\n"
                 try:
                     self.wfile.write(between)
                     while True:
@@ -120,10 +123,7 @@ class DemoPage:
                             page._changed.wait_for(lambda: page.number != sent or page.closed)
                             number, data, closed = page.number, page.frame, page.closed
                         if number != sent and data:
-                            self.wfile.write(
-                                b"Content-Type: image/jpeg\r\nContent-Length: "
-                                + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n" + between
-                            )
+                            self.wfile.write(data + b"\r\n" + between)
                             self.wfile.flush()
                             sent = number
                         if closed:

@@ -44,7 +44,7 @@ from so101_smolvla_sam3.voice.microphone import BrowserSound
 from so101_smolvla_sam3.voice.speech import SyntheticVoice
 from spoken_track import Speaker, monologue
 from test_browser_sound import HeardGemma, _device
-from test_demo import _session
+from test_demo import _next_frame, _session
 from test_notebooks_launcher import KERNEL, LAUNCHER, _environment
 
 FIRST, SECOND = b"\xff\xd8 the first picture", b"\xff\xd8 the second picture"
@@ -210,18 +210,6 @@ def _read(sound: BrowserSound, timeout: float = 30):
     return got[0]
 
 
-def _next_frame(stream) -> bytes:
-    """The next picture of a stream (one bounded read: the connection has a time limit)."""
-    assert stream.readline() == b"--frame\r\n"
-    length = 0
-    while line := stream.readline().strip():
-        if line.lower().startswith(b"content-length"):
-            length = int(line.split(b":")[1])
-    frame = stream.read(length)
-    assert stream.read(2) == b"\r\n"
-    return frame
-
-
 def test_the_picture_arrives_through_the_servers_port_frame_by_frame_as_it_is_shown(server, page):
     page.show(FIRST)
     with server.get(server.of(page, "picture")) as stream:
@@ -232,9 +220,9 @@ def test_the_picture_arrives_through_the_servers_port_frame_by_frame_as_it_is_sh
         page.show(SECOND)
         assert _next_frame(stream) == SECOND
         page.close()
-        # The page closed: the stream ends. What was left to read is the line after the second frame,
-        # which the page sends with the frame (``test_demo`` says why).
-        assert stream.read() == b"--frame\r\n"
+        # The page closed: the stream ends, with nothing left to read. The line and the head that stand
+        # after the second frame were read with it (``test_demo`` says why the page sends them there).
+        assert stream.read() == b""
     assert page.streams == 1
 
 

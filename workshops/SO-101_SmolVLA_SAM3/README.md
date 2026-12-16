@@ -208,10 +208,12 @@ The picture, the text box and the buttons are no notebook widgets. A small
 server inside the notebook's kernel (`src/so101_smolvla_sam3/demo_page.py`, on
 127.0.0.1 only, its address guarded by a random token) streams the picture,
 each frame pushed when it is drawn and followed at once by the line that
-separates it from the next (Firefox draws a frame when that line has
-arrived; until 2026-12-16 the line came with the next frame, and the last
-picture, the one that says "stopped", never showed there), and takes the
-typed command and the buttons; the cell shows an ordinary output that points
+separates it from the next and by the head of the next part (a browser draws
+a frame when what follows it has arrived: Firefox at that line, Chromium,
+the engine of Chrome and of the notebook page of VS Code and Cursor, at that
+head; until 2026-12-16 both came with the next frame, every picture showed
+one frame late, and the last one, the one that says "stopped", never
+showed), and takes the typed command and the buttons; the cell shows an ordinary output that points
 at it. So the demo
 stays on the screen, and usable, when the notebook is moved into another
 editor window: the editor draws the output again there and it connects again.
@@ -575,7 +577,7 @@ page's picture and actions the way a browser on another computer does. With
 either error put back, these two files fail, and so does the second run of
 the notebook.
 
-Since 2026-12-16 one test file has a browser in it
+Since 2026-12-16 two test files have a browser in them
 ([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-browsers-microphone)).
 `tests/test_demo_view_in_firefox.py` draws the live view's output in the page
 of the launcher's JupyterLab, in Firefox without a window (driven through
@@ -586,14 +588,24 @@ microphone" has to send Firefox's stand-in microphone, a tone of 1000 Hz,
 which has to arrive as that tone in the listener's frames. Its first runs
 found two defects that no other test had seen: the button's script named
 `URL`, which in the script of an attribute is the document's address, and
-Firefox never drew the picture's last frame. Without a browser,
+Firefox never drew the picture's last frame.
+`tests/test_demo_view_in_chromium.py` draws the same output in Chromium
+without a window (driven through its DevTools protocol; skipped where no
+Chromium is found: none is installed by `make setup`, and on the machine of
+the ledger it is the Chrome that the Node package puppeteer keeps in its
+cache). It reads the picture's pixels from the page: after each frame the
+demo shows, and after "stop", the picture on the page has to be that frame.
+Chromium, too, never drew the last frame, and drew every other one frame
+late. The button has to send Chromium's stand-in microphone as well. Without
+a browser,
 `tests/test_browser_sound.py` and `tests/test_demo_page_relay.py` send the
 recorded voice the way the button does, to a listener with the real voice
 detector and a stand-in for Gemma, up to the cube in the bin. Not in any
 automated test: the browser's own question whether the page may use the
 microphone, a real microphone, JupyterLab's drawing of a cell's output (the
-test puts the output's HTML into JupyterLab's page), a browser other than
-Firefox, and the real Gemma hearing a sentence that came from a browser.
+tests put the output's HTML into JupyterLab's page), a browser other than
+Firefox and Chromium, and the real Gemma hearing a sentence that came from a
+browser.
 
 The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
 

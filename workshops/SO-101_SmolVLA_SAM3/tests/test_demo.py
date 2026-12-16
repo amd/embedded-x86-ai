@@ -57,22 +57,31 @@ def _kinds(session, kind):
     return [text for text, k in session.transcript if k == kind]
 
 
+def _next_frame(stream) -> bytes:
+    """The next picture of a stream: what stands before the next line that separates two parts, with the
+    head of the part after it (``demo_page`` says why the page sends the two at once after a frame). The
+    stream begins with such a line and head, before which nothing stands. Bounded reads: the connection
+    has a time limit."""
+    while True:
+        data = b""
+        while (line := stream.readline()) != b"--frame\r\n":
+            assert line, "the stream ended within a frame"
+            data += line
+        assert stream.readline() == b"Content-Type: image/jpeg\r\n"
+        assert stream.readline() == b"\r\n"
+        if data:
+            assert data.endswith(b"\r\n")
+            return data[:-2]
+
+
 def _stream(page):
     """A connection to the page's picture, as an image of the notebook's output opens it, and a
-    function that reads its next frame (one bounded read: the connection has a time limit)."""
+    function that reads its next frame."""
     response = urllib.request.urlopen(page.base + "/picture", timeout=10)
     assert response.headers["Content-Type"] == "multipart/x-mixed-replace; boundary=frame"
 
     def next_frame() -> bytes:
-        assert response.readline() == b"--frame\r\n"
-        headers = {}
-        while line := response.readline().strip():
-            name, _, value = line.partition(b":")
-            headers[name.strip().lower()] = value.strip()
-        assert headers[b"content-type"] == b"image/jpeg"
-        frame = response.read(int(headers[b"content-length"]))
-        assert response.read(2) == b"\r\n"
-        return frame
+        return _next_frame(response)
 
     return response, next_frame
 
@@ -369,27 +378,27 @@ def test_a_closed_view_shows_the_stopped_picture_not_its_last_frame():
         session.close()
 
 
-def test_the_line_that_ends_a_frame_is_sent_with_the_frame_not_with_the_next_one():
-    """Firefox draws a frame of the stream when the line after it has arrived (Firefox 161, 2026-12-16,
-    ``test_demo_view_in_firefox``). Until then the page sent that line with the frame that followed: a
-    frame after which none came, like the one that says "stopped", was never drawn there."""
+def test_what_stands_between_two_frames_is_sent_with_the_frame_before_it_not_with_the_next_one():
+    """A browser draws a frame of the stream when what follows it has arrived: Firefox at the line that
+    separates two parts, Chromium at the head of the next part (Firefox 161 and Chrome for Testing 158,
+    2026-12-16; ``test_demo_view_in_firefox``, ``test_demo_view_in_chromium``). Until then the page sent
+    both with the frame that followed: every picture showed one frame late, and a frame after which none
+    came, like the one that says "stopped", was never drawn."""
     from so101_smolvla_sam3.demo_page import DemoPage
 
     page = DemoPage()
     try:
         one, two = b"\xff\xd8 one", b"\xff\xd8 the second"
+        between = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
         page.show(one)
         response = urllib.request.urlopen(page.base + "/picture", timeout=10)
-
-        def framed(data: bytes) -> bytes:
-            return b"Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n%s\r\n--frame\r\n" % (len(data), data)
-
         # One bounded read of exactly these bytes each: it fails, at the connection's time limit, when
-        # the line after the frame has not been sent.
-        expected = b"--frame\r\n" + framed(one)
+        # the line and the head after the frame have not been sent.
+        expected = between + one + b"\r\n" + between
         assert response.read(len(expected)) == expected
         page.show(two)
-        assert response.read(len(framed(two))) == framed(two)
+        expected = two + b"\r\n" + between
+        assert response.read(len(expected)) == expected
         response.close()
     finally:
         page.close()

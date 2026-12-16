@@ -76,12 +76,14 @@ def _first_picture():
     # What a page gets that connects to the demo's picture now: the notebook's own output, and a
     # second one for the notebook moved into another editor window (one bounded read each).
     with urllib.request.urlopen(view.page.base + "/picture", timeout=10) as stream:
-        assert stream.readline() == b"--frame\\r\\n"
-        length = 0
-        while line := stream.readline().strip():
-            if line.lower().startswith(b"content-length"):
-                length = int(line.split(b":")[1])
-        return stream.read(length)
+        # The stream begins with the line that separates two parts and a part's head; the picture is
+        # what stands before the next such line.
+        assert [stream.readline() for _ in range(3)] == [b"--frame\\r\\n", b"Content-Type: image/jpeg\\r\\n", b"\\r\\n"]
+        picture = b""
+        while (line := stream.readline()) != b"--frame\\r\\n":
+            assert line, "the stream ended within a frame"
+            picture += line
+        return picture[:-2]
 _pictures = [_first_picture(), _first_picture()]
 _listener, _session = stack.listener, stack.session
 _frame_before, _drawn_before, _draws = _session.voice.time, view.frames, 0

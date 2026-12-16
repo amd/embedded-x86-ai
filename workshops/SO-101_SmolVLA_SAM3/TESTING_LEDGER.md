@@ -4818,7 +4818,63 @@ stream's bytes and the test of `BrowserSound.open`.
 **Not measured.** The real Gemma hearing a sentence that came from a browser:
 `tests/test_demo_notebook.py` was not run on this change (the user's demo
 held port 8082, and the run needs the user's permission). A browser other
-than Firefox. The browser's own permission question, and a real microphone
+than Firefox (Chromium was measured after the commit: next section). The
+browser's own permission question, and a real microphone
 with the browser's noise suppression and gain control. JupyterLab's drawing
 of a cell's output: the Firefox test puts the output's HTML into JupyterLab's
 page itself.
+
+
+### After commit `a2c12d1`: the same view in Chromium
+
+Chromium is the engine of Chrome, of Edge and of the notebook page of VS Code
+and Cursor. No Chromium is installed on the machine as a program; the one
+used is Chrome for Testing 158.0.8127.88 without a window
+(`chrome-headless-shell`), which the Node package puppeteer keeps under
+`~/.cache/puppeteer`. On Ubuntu 24.04 it starts only with `--no-sandbox`.
+
+**Found.** With the stream of `a2c12d1` (the separating line at once after
+each frame, the head of the next part with the next frame) Chromium did not
+draw a frame until the next one arrived: 2 s after one frame was sent, the
+picture's `naturalWidth` was 0 and `complete` was false; after one more frame
+it was 1360 x 504. Chromium draws a frame when the head of the next part
+has arrived, not at the separating line as Firefox does. So in Chromium every
+picture showed one frame late and the last one, the one that says "stopped",
+never: before `a2c12d1` as well, since 2026-12-01, when the stream was
+written. `a2c12d1` corrected that for Firefox only.
+
+**Changed.** The page (`_stream` in `src/so101_smolvla_sam3/demo_page.py`)
+sends the separating line and the head of the next part
+(`--frame`, `Content-Type: image/jpeg`, an empty line) once at the start and
+at once after each frame. A part therefore has no `Content-Length`: its head
+is sent before its frame exists. The tests' readers of the stream
+(`_next_frame` in `tests/test_demo.py`, the kernel's cell in
+`tests/test_demo_notebook.py`) read a frame up to the next separating line.
+
+**New tests.** `tests/chromium.py` drives a Chromium through its DevTools
+protocol. `tests/test_demo_view_in_chromium.py` (2 scenarios; skipped where
+no Chromium is found) draws the output in the page of the launcher's
+JupyterLab and reads the picture's pixels from the page, scaled to 68 x 25:
+the first frame, three frames of plain colours shown one at a time, and the
+frame drawn on "stop" each have to be on the page, within a mean difference
+of 10 of 255 per colour value (in the probe that preceded the test: 1.8 for
+the demo's frames, 0 for the plain ones, and 76 to 87 between two frames in
+a row; the test asserts more than 40 between its frames). The second scenario
+presses the button: Chromium's stand-in microphone, a row of beeps, arrives
+in frames of 320 samples, and the sending ends as in Firefox.
+`tests/test_demo.py` holds the stream's bytes
+(`test_what_stands_between_two_frames_is_sent_with_the_frame_before_it_not_with_the_next_one`).
+
+| Run on 2026-12-16, start | Files | Scenarios | Passed | Failed | Wall-clock time |
+|---|---|---|---|---|---|
+| 13:51:05, the change | `test_demo.py` 21, `test_demo_page_relay.py` 14, `test_demo_view_in_firefox.py` 4, `test_demo_view_in_chromium.py` 2 | 41 | 41 | 0 | 192.00 s |
+| after it, the head of the next part sent with the next frame again (the stream of `a2c12d1`) | `test_demo_view_in_chromium.py` 2, `test_demo_view_in_firefox.py` 4, the test of the stream's bytes 1 | 7 | 4 | 3 | 243.57 s |
+
+In the second row the four that pass are the Firefox tests: Firefox draws at
+the separating line. The three that fail are both Chromium scenarios (the
+picture does not load at its width within the script's 60 s) and the test of
+the stream's bytes.
+
+**Not measured.** `tests/test_demo_notebook.py`, whose kernel cell reads the
+stream and was changed with it, was not run. The notebook page of VS Code or
+Cursor itself, Chrome and Edge as installed programs, and Safari.

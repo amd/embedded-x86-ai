@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 
 from so101_smolvla_sam3.utilization import Sampler, SourceError, apu_name
-from so101_smolvla_sam3.utilization_meters import LOCK_NAME, LOG_NAME, hold_lock, runtime_dir
+from so101_smolvla_sam3.utilization_meters import LOCK_NAME, LOG_NAME, NO_DISPLAY, hold_lock, runtime_dir
 
 SCENE = Path(__file__).with_name("utilization_table.qml")
 WINDOW_NAME = "Utilization and power"  # the table's name: the window's title and the words in its card
@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> None:
 
     display = os.environ.get("DISPLAY", "")
     if not display:
-        sys.exit("no DISPLAY: the table needs an X11 display (the desktop's, or ssh with X11 forwarding)")
+        sys.exit(f"{NO_DISPLAY}: the table needs an X11 display (the desktop's, or ssh with X11 forwarding)")
     renderer = choose_renderer(display) if args.renderer == "auto" else args.renderer
     # One place decides the platform and the renderer, before Qt is loaded.
     os.environ["QT_QPA_PLATFORM"] = "xcb"

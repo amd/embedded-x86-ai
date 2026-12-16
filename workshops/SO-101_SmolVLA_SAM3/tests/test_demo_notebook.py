@@ -151,7 +151,8 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
     start_cell = _code_after(cells, "## 1.")
     started = _printed(start_cell)
     for part in ("Gemma 4 server at", "Gemma 4 warmed up", "SAM 3 worker ready", "SmolVLA", "SAPIEN scene, layout seed 0",
-                 "SAM 3 warmed up with one outline of both cameras", "SmolVLA with one plan", "utilization and power table"):
+                 "SAM 3 warmed up with one outline of both cameras", "SmolVLA with one plan",
+                 "utilization and power table on display"):  # this test has a display: the table has to be shown
         assert part in started, started
     # The start says nothing on standard error: a notebook shows that as if something had gone wrong.
     # Until 2026-11-23 it held uv's line about its environment, two deprecation notices of libraries, the

@@ -194,7 +194,9 @@ what Gemma heard, its call and the cube chosen.
 microphone: say which cube goes next and watch the six pictures of the feeds
 video live, with a voice meter, the transcript of what Gemma heard and called,
 the command's progress and the gripper's jaw opening, beside the utilization
-and power window. Under the text box and the buttons the live view prints
+and power window. A kernel without a display, as with the editor connected
+to the machine over SSH, has no such window: the demo says so and runs
+without it. Under the text box and the buttons the live view prints
 three example commands, one per cube (`EXAMPLE_COMMANDS` in
 `src/so101_smolvla_sam3/demo_view.py`). The pick-and-place loop is the one the test runs
 (`src/so101_smolvla_sam3/pick_place.py`); the notebook, the batch runner and the

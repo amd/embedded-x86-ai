@@ -4,6 +4,10 @@
     facts = open_meters()     # starts the window program if none runs; returns the facts of its "shown" line
     close_meters()            # ends it, from any process
 
+A program that goes on without the table, as the demo notebook does, calls ``open_meters_if_display()``:
+it returns None where ``open_meters()`` raises because the caller's process has no display (a notebook
+kernel of an editor that is connected over SSH without X11 forwarding).
+
 The window program (utilization_window, through scripts/run_utilization_meters.sh) runs on the machine of
 the caller and draws on the display the caller's process has. "Is it running" has one authority: the lock
 file in the user's runtime directory, held with flock by the program while it lives, with its facts inside.
@@ -24,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "scripts" / "run_utilization_meters.sh"
 LOCK_NAME = "so101-utilization-meters.lock"
 LOG_NAME = "so101-utilization-meters.log"
+# The first words of the window program's message when its process has no display (utilization_window.main).
+NO_DISPLAY = "no DISPLAY"
 
 
 def runtime_dir() -> Path:
@@ -113,6 +119,21 @@ def open_meters(place: tuple[int, int] | None = None, launcher: Path = LAUNCHER)
         lines.append(line)
     code = process.wait()
     raise RuntimeError(f"the window program ended with status {code} before it was shown:\n{''.join(lines)}")
+
+
+def open_meters_if_display(place: tuple[int, int] | None = None, launcher: Path = LAUNCHER) -> dict | None:
+    """``open_meters()``, or None when the window program says that its process has no display.
+
+    The window program decides that, not this function: it reads DISPLAY and ends with its message, which
+    begins with ``NO_DISPLAY``. Every other way the program ends before it is shown raises, as in
+    ``open_meters()``.
+    """
+    try:
+        return open_meters(place, launcher)
+    except RuntimeError as error:
+        if NO_DISPLAY not in str(error):
+            raise
+        return None
 
 
 def close_meters(timeout_s: float = 10.0) -> bool:

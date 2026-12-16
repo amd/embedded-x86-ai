@@ -62,6 +62,7 @@ class VoiceLevel:
     speaking: bool = False  # Silero counted the frame as speech
     busy: bool = False  # a request to Gemma is under way
     time: float = 0.0  # monotonic seconds of the last frame
+    source: str = ""  # whose microphone, when it is not this machine's: "browser"
 
 
 @dataclass(frozen=True)
@@ -149,13 +150,15 @@ def voice_state(voice: VoiceLevel, now: float, stopped: bool = False) -> tuple[s
         return STOPPED, YELLOW
     if not voice.available:
         return (f"no microphone: {voice.error}" if voice.error else "no microphone; type a command"), RED
+    # Whose microphone it is, when it is not this machine's: "listening (browser)".
+    whose = f" ({voice.source})" if voice.source else ""
     if now - voice.time > SILENT_AFTER_S:
-        return "no microphone signal", RED
+        return "no microphone signal" + whose, RED
     if voice.busy:
-        return "asking Gemma...", YELLOW
+        return "asking Gemma..." + whose, YELLOW
     if voice.speaking:
-        return "hearing you", GREEN
-    return "listening", DIM
+        return "hearing you" + whose, GREEN
+    return "listening" + whose, DIM
 
 
 def panel(snapshot: Snapshot, transcript: tuple, voice: VoiceLevel, now: float, stopped: bool = False) -> np.ndarray:

@@ -103,6 +103,23 @@ def test_a_typed_command_runs_one_pick_and_the_state_follows_it():
         session.close()
 
 
+def test_a_wait_for_a_commands_result_returns_when_that_command_has_ended_and_not_while_none_was_asked_for():
+    """``wait_results``: for a spoken command, which the session is asked for at a time the waiting
+    side does not know. ``wait_idle`` returns at once while nothing was asked for."""
+    _, _, session = _session()
+    try:
+        assert session.wait_idle(10) and not session.wait_results(1, 0)  # idle, and no command has ended
+        waited = []
+        waiter = threading.Thread(target=lambda: waited.append(session.wait_results(1, 60)), daemon=True)
+        waiter.start()
+        session.submit("put the green cube in the bin")
+        waiter.join(10)  # woken by the command's end, long before its own limit
+        assert waited == [True] and session.results[-1]["cube"] == "green"
+        assert not session.wait_results(2, 0)
+    finally:
+        session.close()
+
+
 def _late_session(placed_after):
     from test_pick_place import LateScene
 
@@ -350,6 +367,32 @@ def test_a_closed_view_shows_the_stopped_picture_not_its_last_frame():
         response.close()
     finally:
         session.close()
+
+
+def test_the_line_that_ends_a_frame_is_sent_with_the_frame_not_with_the_next_one():
+    """Firefox draws a frame of the stream when the line after it has arrived (Firefox 161, 2026-12-16,
+    ``test_demo_view_in_firefox``). Until then the page sent that line with the frame that followed: a
+    frame after which none came, like the one that says "stopped", was never drawn there."""
+    from so101_smolvla_sam3.demo_page import DemoPage
+
+    page = DemoPage()
+    try:
+        one, two = b"\xff\xd8 one", b"\xff\xd8 the second"
+        page.show(one)
+        response = urllib.request.urlopen(page.base + "/picture", timeout=10)
+
+        def framed(data: bytes) -> bytes:
+            return b"Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n%s\r\n--frame\r\n" % (len(data), data)
+
+        # One bounded read of exactly these bytes each: it fails, at the connection's time limit, when
+        # the line after the frame has not been sent.
+        expected = b"--frame\r\n" + framed(one)
+        assert response.read(len(expected)) == expected
+        page.show(two)
+        assert response.read(len(framed(two))) == framed(two)
+        response.close()
+    finally:
+        page.close()
 
 
 def test_the_picture_reaches_every_page_that_connects_also_one_that_connects_later():

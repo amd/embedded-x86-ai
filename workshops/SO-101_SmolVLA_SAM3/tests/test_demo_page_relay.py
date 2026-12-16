@@ -9,15 +9,21 @@ the kernel, on the kernel's machine (tests/test_demo_notebook.py).
 These tests start the real JupyterLab through the launcher and ask it the way a browser on another
 computer does: on the server's port only, signed in by the server's cookie, never on the page's own port.
 No model runs. A browser itself is not part of them: which address the output's script chooses is checked
-on its text here, and was run once in Chromium (TESTING_LEDGER.md, 2026-12-16).
+on its text here, and run in Firefox by tests/test_demo_view_in_firefox.py.
+
+The same day the spoken command was not heard there: the kernel had opened its own machine's microphone.
+The second half of the tests sends sound the way the browser's button does, on a WebSocket to the server's
+port, and reads it where the demo's listener would (``voice.microphone.BrowserSound``).
 """
 
 from __future__ import annotations
 
 import contextlib
+import html
 import http.client
 import http.cookiejar
 import json
+import queue
 import re
 import socket
 import subprocess
@@ -27,16 +33,23 @@ import urllib.request
 import uuid
 from urllib.parse import quote
 
+import numpy as np
 import pytest
 import websocket
 
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ENV, RELAY_ROUTE, DemoPage
-from so101_smolvla_sam3.demo_view import _PIXEL, NO_PICTURE, DemoView, StopControl
-from so101_smolvla_sam3.notebook_server import LISTENING
+from so101_smolvla_sam3.demo_view import _PIXEL, MICROPHONE_BUSY, MICROPHONE_IDLE, NO_PICTURE, DemoView, StopControl
+from so101_smolvla_sam3.notebook_server import LISTENING, NO_LONGER_READ, NO_PAGE
+from so101_smolvla_sam3.voice.microphone import BrowserSound
+from so101_smolvla_sam3.voice.speech import SyntheticVoice
+from spoken_track import Speaker, monologue
+from test_browser_sound import HeardGemma, _device
 from test_demo import _session
 from test_notebooks_launcher import KERNEL, LAUNCHER, _environment
 
 FIRST, SECOND = b"\xff\xd8 the first picture", b"\xff\xd8 the second picture"
+RATE, SAMPLES = 16000, 320  # the listener's frames: 20 ms at 16 kHz
+SOUND = f"sound?rate={RATE}&samples={SAMPLES}"
 
 
 class Server:
@@ -45,7 +58,8 @@ class Server:
     def __init__(self, port: int, token: str) -> None:
         self.port, self.token = port, token
         self.base = f"http://127.0.0.1:{port}"
-        self.browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.cookies = http.cookiejar.CookieJar()
+        self.browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
         # Signing in, as opening the address the launcher prints does: the server answers with its cookie.
         self.browser.open(f"{self.base}/lab?token={token}", timeout=30).close()
 
@@ -58,6 +72,13 @@ class Server:
 
     def get(self, url: str, timeout: float = 30):
         return self.browser.open(url, timeout=timeout)
+
+    def socket(self, url: str, signed_in: bool = True, origin: str | None = None):
+        """A WebSocket to ``url`` (an address of this server), as a page of this server opens it: with the
+        server's cookie and the page's origin. ``origin``: as a page of another site would."""
+        cookie = "; ".join(f"{c.name}={c.value}" for c in self.cookies) if signed_in else None
+        return websocket.create_connection(
+            "ws" + url.removeprefix("http"), timeout=30, cookie=cookie, origin=origin or self.base)
 
     def status(self, url: str) -> int:
         try:
@@ -171,6 +192,24 @@ def page():
     page.close()
 
 
+def _closed_with(connection) -> tuple[int, str]:
+    """The code and the reason the server closes the WebSocket with (one bounded read: the connection has a
+    time limit)."""
+    opcode, data = connection.recv_data()
+    assert opcode == websocket.ABNF.OPCODE_CLOSE, (opcode, data)
+    return int.from_bytes(data[:2], "big"), data[2:].decode("utf-8")
+
+
+def _read(sound: BrowserSound, timeout: float = 30):
+    """One read of the sound, bounded: the read blocks until a frame is there or the sound ends."""
+    got = []
+    reader = threading.Thread(target=lambda: got.append(sound.read()), daemon=True)
+    reader.start()
+    reader.join(timeout)
+    assert got, "the read did not return"
+    return got[0]
+
+
 def _next_frame(stream) -> bytes:
     """The next picture of a stream (one bounded read: the connection has a time limit)."""
     assert stream.readline() == b"--frame\r\n"
@@ -193,7 +232,9 @@ def test_the_picture_arrives_through_the_servers_port_frame_by_frame_as_it_is_sh
         page.show(SECOND)
         assert _next_frame(stream) == SECOND
         page.close()
-        assert stream.read() == b""  # the page closed: the stream ends
+        # The page closed: the stream ends. What was left to read is the line after the second frame,
+        # which the page sends with the frame (``test_demo`` says why).
+        assert stream.read() == b"--frame\r\n"
     assert page.streams == 1
 
 
@@ -298,6 +339,8 @@ def test_without_a_relay_the_page_has_none_and_the_output_names_the_pages_own_ad
         shown = view.html() + StopControl(view, lambda: [])._asks
         assert f'<img src="{view.page.base}/picture"' in shown
         assert "jupyter-config-data" not in shown and RELAY_ROUTE not in shown and "onload" not in shown
+        # Nor a button for the browser's microphone: without a relay nothing could carry its sound.
+        assert "data-so101" not in shown and "microphone" not in shown and "WebSocket" not in shown
         # Where the picture does not arrive, the output says what helps in the case of 2026-12-16 too.
         assert f'alt="{NO_PICTURE}"' in shown and "notebooks/run_notebooks.sh" in NO_PICTURE and '"' not in NO_PICTURE
     finally:
@@ -327,6 +370,208 @@ def test_with_a_relay_the_outputs_script_chooses_the_servers_address_in_jupyterl
         assert shown.count(page.base) == shown.count(chosen) == 4
         # The script is inside attributes in double quotes.
         assert '"' not in chosen
+        # The button for the browser's microphone: hidden, and shown by a script in a JupyterLab page only.
+        # Its address is the sound's on the relay, with the listener's sample rate and samples per frame.
+        hidden = ("onload=\"if(document.getElementById('jupyter-config-data'))this.nextElementSibling.style.display=''\">"
+                  '<span style="display:none"><button data-so101="microphone" '
+                  f'data-rest="{page.relayed}/sound?rate={RATE}&amp;samples={SAMPLES}" ')
+        assert shown.count(hidden) == 1 and shown.count("data-so101=\"microphone\"") == 1
+        assert f">{html.escape(MICROPHONE_IDLE)}</button>" in shown
+        assert f'data-idle="{html.escape(MICROPHONE_IDLE)}" data-busy="{html.escape(MICROPHONE_BUSY)}"' in shown
+        # What the button runs: the capture at the listener's rate, cut into its frames, on a WebSocket.
+        script = html.unescape(re.search(r'data-so101="microphone"[^>]* onclick="([^"]*)"', shown).group(1))
+        for piece in ("navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,"
+                      "noiseSuppression:true,autoGainControl:true}})",
+                      f"new AC({{sampleRate:{RATE}}})", f"new Int16Array({SAMPLES})", "context.resume()",
+                      "baseUrl+b.dataset.rest", "new WebSocket(u.href)", "socket.send(m.data)"):
+            assert piece in script, piece
+        assert "RATE" not in script and "SAMPLES" not in script and "127.0.0.1" not in script
     finally:
         view.close()
         session.close()
+
+
+# -- the browser's microphone -----------------------------------------------------------------------
+
+
+def _frame(number: int) -> bytes:
+    return bytes([number]) * (SAMPLES * 2)
+
+
+class Sounds(list):
+    """The sounds a page was given by browsers, as the demo's listener gives them: one per connection."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._taken: queue.Queue = queue.Queue()
+
+    def take(self, rate: int, samples: int):
+        if (rate, samples) != (RATE, SAMPLES):
+            return None
+        self.append(BrowserSound(rate, samples))
+        self._taken.put(self[-1])
+        return self[-1]
+
+    def next(self) -> BrowserSound:
+        """The sound of the connection a browser has just opened. The WebSocket stands before the server
+        has asked the page: this waits, bounded, for the page's own call."""
+        return self._taken.get(timeout=30)
+
+
+@pytest.fixture
+def sounds(page):
+    sounds = Sounds()
+    page.on_sound(sounds.take)
+    return sounds
+
+
+def test_a_browsers_sound_arrives_through_the_servers_port_frame_by_frame_and_ends_with_its_connection(server, page, sounds):
+    browser = server.socket(server.of(page, SOUND))
+    try:
+        browser.send_binary(_frame(1))
+        # The first frame is read before the second is sent: the server passes each on as it comes.
+        sound = sounds.next()
+        assert _read(sound)[:2] == (_frame(1), None)
+        # Frames in pieces, and several in one message: the sound is one run of samples, cut by the reader.
+        browser.send_binary(_frame(2)[:100])
+        browser.send_binary(_frame(2)[100:] + _frame(3) + _frame(4))
+        assert [_read(sound)[:2] for _ in range(3)] == [(_frame(number), None) for number in (2, 3, 4)]
+        assert (sound.frames, sound.breaks) == (4, 0) and len(sounds) == 1
+    finally:
+        browser.close()  # the tab is closed, or the button pressed again
+    assert _read(sound) is None and sound.ended  # the demo's listener learns it: its read returns
+
+
+def test_when_the_demo_no_longer_reads_a_browsers_sound_the_browser_is_told_and_its_connection_closed(server, page, sounds):
+    browser = server.socket(server.of(page, SOUND))
+    try:
+        browser.send_binary(_frame(1))
+        sound = sounds.next()
+        assert _read(sound)[0] == _frame(1)
+        sound.end()  # as the listener ends it: another browser's sound is read, or the stop
+        assert _closed_with(browser) == (1000, NO_LONGER_READ)
+    finally:
+        browser.close()
+    # The same when the page ends its sounds (the view closed) or is closed itself.
+    for end in (page.end_sounds, page.close):
+        browser = server.socket(server.of(page, SOUND))
+        try:
+            browser.send_binary(_frame(2))
+            sound = sounds.next()
+            assert _read(sound)[0] == _frame(2)
+            end()
+            assert _closed_with(browser) == (1000, NO_LONGER_READ) and sound.ended
+        finally:
+            browser.close()
+    assert len(sounds) == 3
+
+
+def test_no_sound_is_passed_on_without_the_servers_cookie_from_another_sites_page_or_without_the_pages_token(server, page, sounds):
+    address = server.of(page, SOUND)
+    # Not signed in, and a page of another site (whose request would carry the cookie): refused before a
+    # WebSocket stands, and the page is not asked.
+    for refused in (dict(signed_in=False), dict(origin="http://another.example")):
+        with pytest.raises(websocket.WebSocketBadStatusException) as error:
+            server.socket(address, **refused)
+        assert error.value.status_code == 403, refused
+    assert sounds == []
+    # Signed in, without the page's token; on a port where no page answers; without the frame's size: the
+    # WebSocket stands and is closed with what to do.
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        for nowhere in (server.relay(page.port, "not-the-token", SOUND),
+                        server.relay(closed.getsockname()[1], page.token, SOUND),
+                        server.of(page, "sound")):
+            browser = server.socket(nowhere)
+            assert _closed_with(browser) == (1011, NO_PAGE), nowhere
+            browser.close()
+    assert sounds == []
+    # Sound in other frames than the listener's: the page's own refusal, in its words.
+    browser = server.socket(server.of(page, "sound?rate=48000&samples=960"))
+    assert _closed_with(browser) == (1011, "The demo does not listen for sound of 960 samples at 48000 Hz.")
+    browser.close()
+    assert sounds == []
+
+
+def test_a_page_whose_demo_does_not_listen_refuses_a_browsers_sound(server, page):
+    browser = server.socket(server.of(page, SOUND))  # nothing was registered with ``on_sound``
+    assert _closed_with(browser) == (1011, f"The demo does not listen for sound of {SAMPLES} samples at {RATE} Hz.")
+    browser.close()
+
+
+def test_the_view_hands_a_browsers_sound_to_whoever_listens_for_its_session_and_ends_it_when_it_closes(monkeypatch, server):
+    """The page of a view, as the live cell makes it: a browser's sound goes to the session's listener
+    (``DemoSession.hear_browser``, set by ``DemoStack.listen``), and "stop" ends it."""
+    monkeypatch.setenv(RELAY_ENV, RELAY_ROUTE)
+    _, _, session = _session()
+    view = DemoView(session).show()
+    try:
+        address = f"{server.base}/{view.page.relayed}/{SOUND}"
+        # Nobody listens yet (the live cell has not called ``stack.listen``): refused.
+        browser = server.socket(address)
+        assert _closed_with(browser)[0] == 1011
+        browser.close()
+        heard = Sounds()
+        session.hear_browser = heard.take
+        browser = server.socket(address)
+        try:
+            browser.send_binary(_frame(7))
+            sound = heard.next()
+            assert _read(sound)[0] == _frame(7)
+            view.close()  # the "stop" button
+            assert _closed_with(browser) == (1000, NO_LONGER_READ) and sound.ended
+        finally:
+            browser.close()
+        # A closed view takes no sound.
+        browser = server.socket(address)
+        assert _closed_with(browser)[0] == 1011 and len(heard) == 1
+        browser.close()
+    finally:
+        view.close()
+        session.close()
+
+
+# -- a spoken command, from the browser's frames to the cube in the bin ----------------------------------
+
+
+def test_a_sentence_spoken_into_a_browser_reaches_the_listener_through_the_servers_port_and_its_cube_the_bin(monkeypatch, server):
+    """The whole way of a spoken command from another computer, without a model: the recorded voice,
+    sent as the button sends a browser's microphone; the notebooks' server; the page; the listener the
+    live cell starts (``DemoStack.listen``), with the real voice detector; the session's pick. Silero
+    has to find the speech in what arrives: frames lost or out of order on the way would be no voice."""
+    from so101_smolvla_sam3.demo import DemoStack
+
+    monkeypatch.setenv(RELAY_ENV, RELAY_ROUTE)
+    _device(monkeypatch)  # this machine's microphone: a stand-in that delivers silence
+    _, _, session = _session()
+    gemma = HeardGemma()
+    stack = DemoStack()
+    stack.session, stack.client = session, gemma
+    view = DemoView(session).show()  # the live cell's two lines: the view, then the listening
+    try:
+        assert stack.listen()
+        sentence = "put the green cube in the bin"
+        pcm, _ = monologue(SyntheticVoice(), [sentence], RATE, tail_s=0.5)
+        browser = server.socket(f"{server.base}/{view.page.relayed}/{SOUND}")
+        speaker = Speaker(browser.send_binary, pcm, RATE, SAMPLES)
+        try:
+            # The session's own wait for a command's end: it is asked for one when the listener has
+            # found the sentence's end in the sound and "Gemma" has answered.
+            assert session.wait_results(1, 60)
+            assert session.voice.source == "browser"  # read while the browser sends
+        finally:
+            speaker.stop()
+            browser.close()
+        assert speaker.error is None, speaker.error
+        assert session.results[0]["cube"] == "green" and session.results[0]["in_bin_at_end"]
+        assert "listening to the browser's microphone; say a command" in [text for text, kind in session.transcript if kind == "note"]
+        # What "Gemma" was asked about holds the sentence: at least a second of sound (the sentence is
+        # 1.5 s), louder than the quiet a stand-in microphone delivers.
+        heard = gemma.sounds[0]
+        assert len(heard) >= RATE and np.abs(heard - np.mean(heard)).max() > 0.02, (len(heard), np.abs(heard).max())
+    finally:
+        if stack.listener is not None:
+            stack.listener.stop()
+        view.close()
+        session.close()
+

@@ -14,6 +14,15 @@ on, only to a signed-in user of this server, and the page itself still refuses a
 token. The extension sets ``RELAY_ENV`` in the server's environment; the kernels the server starts
 inherit it, and ``DemoPage.relayed`` reads it.
 
+**The microphone.** The kernel's machine does not hear a person at another computer either. The
+browser can capture its own microphone and send the sound here, on a WebSocket at
+``<base>so101-demo-page/<port>/<token>/sound`` (``DemoSoundRelay``); this server writes it, frame after
+frame, into one request to the page (``POST /<token>/sound``), which hands it to the demo's listener. The
+same guards hold: a signed-in user of this server, a page of this server (the WebSocket's origin), the
+page's token. When either side ends, the other is ended: the browser stops capturing when the demo no
+longer reads its sound, and the demo goes back to its machine's microphone when the browser's
+connection closes.
+
 **The line.** Jupyter Server logs its address ("is running at") before it listens: it prints the address
 in ``start_app`` and begins to listen only inside its event loop, which starts after that. A program
 that connects on the address line can be refused. The server gives extensions one hook that runs inside
@@ -27,16 +36,25 @@ from __future__ import annotations
 import asyncio
 import os
 
+from jupyter_server.auth.decorator import ws_authenticated
 from jupyter_server.base.handlers import JupyterHandler
+from jupyter_server.base.websocket import WebSocketMixin
 from jupyter_server.utils import url_path_join
 from tornado import web
 from tornado.iostream import StreamClosedError
+from tornado.websocket import WebSocketHandler
 
 from so101_smolvla_sam3.demo_page import RELAY_ENV, RELAY_ROUTE
 
 LISTENING = "The notebooks' server listens on port"
 # What the relay passes on of the page's answer, beside its status and its body.
 PASSED_HEADERS = ("content-type", "content-length", "cache-control")
+# A browser's sound that the page has not taken: more than this much waiting ends the connection (16 kHz,
+# 16 bit: 2 s). The page reads as fast as the sound comes, so this is reached only when it has stopped.
+MOST_SOUND_WAITING = 64000
+# The reasons a WebSocket is closed with, as the browser shows them (a reason holds at most 123 bytes).
+NO_PAGE = "No demo answers there: run the live cell again."
+NO_LONGER_READ = "The demo no longer reads this microphone."
 
 
 class DemoPageRelay(JupyterHandler):
@@ -82,10 +100,66 @@ def _jupyter_server_extension_points() -> list[dict]:
     return [{"module": __name__}]
 
 
+class DemoSoundRelay(WebSocketMixin, WebSocketHandler, JupyterHandler):
+    """A browser's microphone, as binary WebSocket messages of 16-bit samples, written into one request to
+    the demo page of a kernel on this machine."""
+
+    _page: asyncio.StreamWriter | None = None
+    _watch: asyncio.Future | None = None
+
+    @ws_authenticated
+    async def get(self, port: str, token: str) -> None:
+        await super().get(port, token)
+
+    async def open(self, port: str, token: str) -> None:
+        """Runs once the WebSocket stands, before any of its messages: asks the page to take the sound.
+        The page's first line says whether its demo listens; if not, the browser is told why."""
+        query = self.request.query
+        try:
+            reader, self._page = await asyncio.open_connection("127.0.0.1", int(port))
+            self._page.write(f"POST /{token}/sound{'?' + query if query else ''} HTTP/1.0\r\n\r\n".encode("ascii"))
+            await self._page.drain()
+            first = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1").split("\r\n")[0]
+        except (OSError, OverflowError, asyncio.IncompleteReadError):
+            self.close(1011, NO_PAGE)
+            return
+        _, status, reason = (first.split(" ", 2) + ["", ""])[:3]
+        if status != "200":
+            self.close(1011, (reason if status == "409" else NO_PAGE).encode("utf-8")[:123].decode("utf-8", "ignore"))
+            return
+        self._watch = asyncio.ensure_future(self._until_the_page_ends(reader))
+
+    async def _until_the_page_ends(self, reader: asyncio.StreamReader) -> None:
+        """The page sends nothing after its first line: this read returns when it ends the connection,
+        which it does when the demo no longer reads this sound."""
+        try:
+            await reader.read()
+        except OSError:
+            pass
+        self.close(1000, NO_LONGER_READ)
+
+    def on_message(self, message) -> None:
+        page = self._page
+        if page is None or not isinstance(message, bytes) or page.is_closing():
+            return
+        if page.transport.get_write_buffer_size() > MOST_SOUND_WAITING:
+            self.close(1011, NO_LONGER_READ)
+            return
+        page.write(message)
+
+    def on_close(self) -> None:
+        """The browser's side ended (or this one closed it): the page's request ends with it."""
+        if self._watch is not None:
+            self._watch.cancel()
+        if self._page is not None:
+            self._page.close()
+
+
 def _load_jupyter_server_extension(serverapp) -> None:
     """Add the relay to the server, and tell the kernels it will start that it is there."""
     route = url_path_join(serverapp.web_app.settings["base_url"], RELAY_ROUTE, r"(\d{1,5})/([A-Za-z0-9_-]+)/(picture|do)")
-    serverapp.web_app.add_handlers(".*$", [(route, DemoPageRelay)])
+    sound = url_path_join(serverapp.web_app.settings["base_url"], RELAY_ROUTE, r"(\d{1,5})/([A-Za-z0-9_-]+)/sound")
+    serverapp.web_app.add_handlers(".*$", [(route, DemoPageRelay), (sound, DemoSoundRelay)])
     os.environ[RELAY_ENV] = RELAY_ROUTE
 
 

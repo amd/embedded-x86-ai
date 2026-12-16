@@ -4693,3 +4693,132 @@ model (`tests/test_demo_notebook_text.py`, `tests/test_setup_targets.py`,
 `tests/test_meters_without_display.py`): 36 scenarios ran, 36 passed, 0
 failed. `tests/test_demo_notebook.py`, with the real models, was not run on
 this change: the user's demo held port 8082.
+
+<a id="t-2026-12-16-the-browsers-microphone"></a>
+## 2026-12-16 — A spoken command from another computer: the browser's microphone, and the live view in Firefox
+
+The entry before this one records that a person at another computer is not
+heard: the kernel opens the microphone of its own machine. The user asked for
+the spoken command to work there, in the JupyterLab of
+`notebooks/run_notebooks.sh`, through the one port that is forwarded (8888),
+without a new dependency.
+
+**What was built.** In a JupyterLab page the live view has the button "use
+this browser's microphone" (`_microphone` in
+`src/so101_smolvla_sam3/demo_view.py`). The browser captures (echo
+cancellation, noise suppression and gain control on), resamples to 16 kHz and
+sends frames of 320 samples (20 ms) on a WebSocket to JupyterLab's server
+(`DemoSoundRelay`, `src/so101_smolvla_sam3/notebook_server.py`), which writes
+them into one request to the kernel's page (`POST /<token>/sound`,
+`src/so101_smolvla_sam3/demo_page.py`). The demo's `Listener` reads that
+sound (`BrowserSound`, `src/so101_smolvla_sam3/voice/microphone.py`) in place
+of the machine's microphone, and reads the machine's microphone again when
+the browser's sound ends.
+
+**Checked before the code was written.** A browser gives a page the
+microphone in a secure context only; `http://localhost` and `127.0.0.1` count
+as one (MDN, "Secure contexts"). JupyterLab's page sends no
+`Permissions-Policy` header and its `Content-Security-Policy` is
+`frame-ancestors 'self'` with a report address. Firefox 161.0 without a
+window, on a page of 127.0.0.1, captured its stand-in microphone at 16 kHz.
+
+**Three defects the new tests found**, each fixed, each held by a test that
+fails with the defect put back (table below):
+
+1. The button's script named `URL`. In the script of an HTML attribute that
+   name is the document's address, a text: the button said "The microphone
+   could not be used: TypeError". It says `window.URL` now.
+2. Firefox draws a frame of the picture's stream when the line that separates
+   it from the next frame has arrived, and the page sent that line with the
+   next frame. So Firefox showed every picture one frame late and never the
+   last one, for one the picture that says "stopped". The page now sends the
+   line at once after each frame. (Measured in Firefox 161.0: with one frame
+   sent, the picture's width stayed 1 pixel for 2 s; with the line sent after
+   the frame, it was 1360 x 504.)
+3. The first sentence spoken into a browser was sent to Gemma and its answer
+   then not acted on ("an answer for sound 0.0 s old, or from before a break,
+   is not acted on"). On a change of microphone the sound collected so far is
+   dropped, and the `Listener` put that break at the moment its thread turned
+   to the browser's sound, which is after the browser's first frames arrived.
+   The break now lies at the start of the new sound's first frame, and a
+   browser's sound begins when the `Listener` turns to it
+   (`BrowserSound.open`).
+
+**Tests, none with a model** (launched as the Makefile launches pytest, with
+`env -u SO101_DEMO_PAGE_ROUTE PYTHONPATH=src .venv/bin/python -m pytest`), the
+twelve files that touch the demo's view, page, listener and notebook text:
+
+| Run, start | Scenarios | Passed | Failed | Wall-clock time |
+|---|---|---|---|---|
+| 13:17:58 | 151 | 150 | 1 | 261.28 s |
+| 13:25:27 | 151 | 151 | 0 | 249.71 s |
+
+The failure of the first run is
+`tests/test_notebooks_launcher.py::test_launcher_serves_the_notebooks_directory`,
+a test this change does not touch: no address line from JupyterLab within the
+test's 60 s. The launcher runs `make setup` first, which took 64.79 s of
+wall-clock time (36.06 s of processor time in user mode) when measured alone
+at 13:22:48; the machine's load average was 29.22 then, from jobs of other
+projects (a visualisation at 459 % of a core, a pytest run of another
+repository at 209 %), with 18.8 GB of swap in use. In the second run that
+test took 56.20 s. The 60 s limit is not met reliably while the machine is
+loaded like that; the same limit is on the start of JupyterLab in
+`tests/test_demo_page_relay.py` and `tests/test_demo_view_in_firefox.py`
+(in the second run the setup of the Firefox file's first test, which starts
+JupyterLab and Firefox, took 59.36 s).
+
+The scenarios of the second run by file: `test_browser_sound.py` 16,
+`test_demo.py` 21, `test_demo_console.py` 5, `test_demo_notebook_text.py` 8,
+`test_demo_page_relay.py` 14, `test_demo_view_in_firefox.py` 4,
+`test_meters_without_display.py` 5, `test_notebooks_launcher.py` 5,
+`test_setup_targets.py` 23, `test_spoken_track_score.py` 2,
+`test_voice_commands.py` 24, `test_voice_continuous.py` 24.
+
+What the new tests do:
+
+- `tests/test_demo_view_in_firefox.py` (4): the output's HTML drawn in the
+  page of the launcher's JupyterLab in Firefox 161.0 without a window, driven
+  through geckodriver 0.37.1 (`tests/firefox.py`, standard library only). The
+  picture loads from JupyterLab's port; a typed command, "new layout" and
+  "stop" reach the demo, and the frame drawn on "stop" is shown; the button
+  sends Firefox's stand-in microphone, which arrives as a tone of 1000 Hz
+  (within 5 Hz, over 50 frames) in frames of 320 samples; pressed again, or
+  when the view closes, the sending ends and the page says why; in a page
+  without JupyterLab's settings the button stays hidden.
+- `tests/test_browser_sound.py` (16): the sound's ring and sample clock, the
+  `Listener`'s change between the machine's microphone (a stand-in device)
+  and a browser's with the real Silero, `DemoStack.listen`, the voice meter's
+  line, and the recorded voice's sentence that begins in a browser's first
+  frames (defect 3).
+- `tests/test_demo_page_relay.py` (14, of them 6 new): the WebSocket through
+  the real JupyterLab, its refusals (no cookie, another site's page, wrong
+  token, other frames, nobody listening), and the recorded voice sent as the
+  button sends it, through JupyterLab's port, to the listener of
+  `DemoStack.listen` with a stand-in for Gemma, until the green cube is in
+  the stand-in scene's bin.
+
+**Each defect and each new rule of the code put back, one at a time:**
+
+| Put back | Tests run | Scenarios | Passed | Failed |
+|---|---|---|---|---|
+| `URL` in the button's script (defect 1) | `test_demo_view_in_firefox.py`, `test_demo_page_relay.py` | 17 | 14 | 3 |
+| the separating line sent with the next frame (defect 2) | `test_demo_view_in_firefox.py` | 4 | 0 | 4 |
+| the same, and `BrowserSound.open` that drops nothing | `test_demo.py`, `test_browser_sound.py` | 37 | 35 | 2 |
+| the break at the moment the thread turns to the sound (defect 3) | `test_browser_sound.py` | 16 | 15 | 1 |
+| `DemoSession.wait_results` without its wake-up | its test in `test_demo.py` | 1 | 0 | 1 |
+
+In the first row two of the three failures are the Firefox tests of the
+button; the third was an assertion of `test_demo_page_relay.py` about the
+stream's end that had not yet followed the fix of defect 2, and was corrected
+after that run. In the second row every test fails because the picture never
+loads at its width; the command of that run also named two more files, which
+its time limit cut off and which are not counted. In the third row the two failures are the test of the
+stream's bytes and the test of `BrowserSound.open`.
+
+**Not measured.** The real Gemma hearing a sentence that came from a browser:
+`tests/test_demo_notebook.py` was not run on this change (the user's demo
+held port 8082, and the run needs the user's permission). A browser other
+than Firefox. The browser's own permission question, and a real microphone
+with the browser's noise suppression and gain control. JupyterLab's drawing
+of a cell's output: the Firefox test puts the output's HTML into JupyterLab's
+page itself.

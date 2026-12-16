@@ -27,6 +27,13 @@ through one forwarded port, does not reach this server there. The JupyterLab tha
 ``notebooks/run_notebooks.sh`` starts relays it (``notebook_server.DemoPageRelay``): ``relayed`` is this
 page's address on that server, and an output in a JupyterLab page asks there (``demo_view``).
 
+Nor does this machine's microphone hear a person at another computer. So a browser can send its own
+microphone's sound: ``POST /<token>/sound?rate=..&samples=..``, whose body is the sound, frame after
+frame of 16-bit samples, for as long as the connection is open. Only the relay sends it
+(``notebook_server.DemoSoundRelay``, from the browser's WebSocket): an output cannot, in the notebook
+page of VS Code or Cursor, whose policy allows it images only. Who reads the sound is registered with
+``on_sound``; the answer's first line tells the sender whether anyone does.
+
 Nothing here sleeps: a stream blocks on a condition that ``show`` and ``close`` notify. Each
 connection is sent the newest frame only; one that is slow misses frames and holds none back.
 """
@@ -36,12 +43,22 @@ from __future__ import annotations
 import logging
 import os
 import secrets
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 logger = logging.getLogger(__name__)
+
+
+def _shut(connection: socket.socket) -> None:
+    """End a connection from another thread than the one that reads it: its read returns."""
+    try:
+        connection.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # it had ended
+
 
 BOUNDARY = b"frame"
 # The notebooks' server relays a page under this first part of the address (notebook_server.DemoPageRelay)
@@ -53,7 +70,8 @@ PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c0
 
 
 class DemoPage:
-    """One local server: ``/<token>/picture`` streams the newest frame, ``/<token>/do?action=...`` acts."""
+    """One local server: ``/<token>/picture`` streams the newest frame, ``/<token>/do?action=...`` acts,
+    and ``/<token>/sound`` takes a browser's microphone."""
 
     def __init__(self) -> None:
         self.token = secrets.token_urlsafe(16)
@@ -62,6 +80,8 @@ class DemoPage:
         self.streams = 0  # how many connections have asked for the stream
         self.closed = False
         self._actions: dict[str, Callable[[str], None]] = {}
+        self._take_sound: Callable[[int, int], object] | None = None
+        self._sounds: set = set()  # the sounds browsers send now
         self._changed = threading.Condition()
         page = self
 
@@ -86,7 +106,13 @@ class DemoPage:
                 sent = 0
                 with page._changed:
                     page.streams += 1
+                # The line that separates two frames. It is sent before the first frame and then at
+                # once after each one, not with the frame that follows: Firefox draws a frame when
+                # the line after it has arrived (Firefox 161, 2026-12-16), so that a frame after
+                # which none comes, like the one that says "stopped", was never drawn there.
+                between = b"--" + BOUNDARY + b"\r\n"
                 try:
+                    self.wfile.write(between)
                     while True:
                         with page._changed:
                             # Blocks until a newer frame was shown or the page closed. A new
@@ -95,8 +121,8 @@ class DemoPage:
                             number, data, closed = page.number, page.frame, page.closed
                         if number != sent and data:
                             self.wfile.write(
-                                b"--" + BOUNDARY + b"\r\nContent-Type: image/jpeg\r\nContent-Length: "
-                                + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n"
+                                b"Content-Type: image/jpeg\r\nContent-Length: "
+                                + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n" + between
                             )
                             self.wfile.flush()
                             sent = number
@@ -123,6 +149,42 @@ class DemoPage:
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(PIXEL)
+
+            def do_POST(self) -> None:
+                parts = urlsplit(self.path)
+                if parts.path != f"/{page.token}/sound":
+                    self.send_error(404)
+                    return
+                query = parse_qs(parts.query)
+                try:
+                    rate, samples = int(query["rate"][0]), int(query["samples"][0])
+                except (KeyError, ValueError):
+                    self.send_error(400, "The sound's rate and samples per frame are missing.")
+                    return
+                take = page._take_sound
+                sound = None if take is None or page.closed else take(rate, samples)
+                if sound is None:
+                    self.send_error(409, f"The demo does not listen for sound of {samples} samples at {rate} Hz.")
+                    return
+                with page._changed:
+                    page._sounds.add(sound)
+                # When the reader ends the sound (another browser's is read, the view or the page
+                # closed), this connection ends: the read below returns, and the sender learns it.
+                connection = self.connection
+                sound.when_ended(lambda: _shut(connection))
+                try:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.flush()  # the sender begins on this line: someone reads its sound
+                    # Blocks on the connection: a frame, or its end.
+                    while len(frame := self.rfile.read(sound.frame_bytes)) == sound.frame_bytes:
+                        sound.put(frame)
+                except OSError:
+                    pass  # the sender went away
+                finally:
+                    sound.end()
+                    with page._changed:
+                        page._sounds.discard(sound)
 
             def log_message(self, format: str, *args) -> None:
                 logger.debug("demo page: " + format, *args)
@@ -162,6 +224,18 @@ class DemoPage:
         """``call(text)`` runs, on the request's own thread, when the page asks for ``action``."""
         self._actions[action] = call
 
+    def on_sound(self, take: Callable[[int, int], object]) -> None:
+        """``take(rate, samples)`` runs when a browser begins to send its microphone's sound, and gives
+        the sound its frames are written into (``voice.microphone.BrowserSound``), or None to refuse."""
+        self._take_sound = take
+
+    def end_sounds(self) -> None:
+        """End what browsers send now: their connections close, and each browser stops capturing."""
+        with self._changed:
+            sounds = tuple(self._sounds)
+        for sound in sounds:
+            sound.end()
+
     def close(self) -> None:
         """End the server. Open streams have been sent the newest frame and end; a second close does nothing."""
         with self._changed:
@@ -169,5 +243,6 @@ class DemoPage:
                 return
             self.closed = True
             self._changed.notify_all()
+        self.end_sounds()
         self._server.shutdown()
         self._server.server_close()

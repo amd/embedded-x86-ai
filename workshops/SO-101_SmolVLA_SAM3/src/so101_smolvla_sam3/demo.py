@@ -104,6 +104,10 @@ class DemoSession:
         # and keeps the page, so an output shown earlier goes on working. Closed with the session.
         self.page = None
         self.view = None
+        # A browser asks to send its own microphone's sound (the page's "sound" address): this is
+        # called with the sample rate and the samples per frame, and gives the sound to write the
+        # frames into, or None. Set by the stack once it listens (``DemoStack.listen``).
+        self.hear_browser = None
         # One request runs, at most one waits behind it; a newer one replaces the waiting one.
         # ``_pending`` holds the requests not yet claimed by the worker: the one it is about to
         # take and, at most, one more. All of it lives under one condition, so a request is
@@ -139,8 +143,17 @@ class DemoSession:
         self.changed.set()
 
     def microphone_failed(self, error: str) -> None:
-        self.voice = replace(self.voice, available=False, error=error)
+        self.voice = replace(self.voice, available=False, error=error, source="")
         self.say("no microphone: type a command", "error")
+
+    def microphone_changed(self, sound, error: str | None) -> None:
+        """The Listener reads ``sound`` from now on (this machine's microphone or a browser's), or
+        could not open it: at the start and at every change."""
+        if error is not None:
+            self.microphone_failed(error)
+            return
+        self.voice = replace(self.voice, error=None, source=sound.label)
+        self.say(f"listening to {sound.name}; say a command", "note")
 
     # -- the two events of a command ----------------------------------------------
 
@@ -200,6 +213,13 @@ class DemoSession:
         """One bounded wait until no request runs or waits."""
         return self.idle.wait(timeout_s)
 
+    def wait_results(self, count: int, timeout_s: float) -> bool:
+        """One bounded wait until ``count`` commands have ended, refused ones included (``results``
+        holds that many). For a spoken command, which is asked for at a time the caller does not
+        know: ``wait_idle`` returns at once while it has not been heard yet."""
+        with self._state:
+            return self._state.wait_for(lambda: len(self.results) >= count, timeout_s)
+
     def close(self) -> None:
         with self._state:
             self._stopping = True
@@ -246,6 +266,7 @@ class DemoSession:
                 self._current = None
                 if not self._pending:
                     self.idle.set()
+                self._state.notify_all()  # a wait for a command's result looks again (``wait_results``)
 
     def _show_layout(self, observation) -> None:
         facts = self.scene.env.facts
@@ -412,7 +433,9 @@ class DemoStack:
         return self
 
     def listen(self, device=None, wait_s: float = 10.0) -> bool:
-        """Start the microphone; False, with the reason in the picture, when it cannot be opened.
+        """Start listening, to this machine's microphone; False, with the reason in the picture,
+        when it cannot be opened. From then on a browser may send its own microphone's sound in
+        its place (``DemoSession.hear_browser``), also when this machine has none.
 
         Asked again while the microphone is open (the notebook's live cell run a second time), it
         starts nothing: a second listener would send every sentence to Gemma twice."""
@@ -420,6 +443,8 @@ class DemoStack:
 
         if self.listener is not None and self.listener.opened.is_set() and self.listener.error is None:
             return True
+        if self.listener is not None:
+            self.listener.stop()  # the one that could not open: it would still take a browser's sound
         session = self.session
         # Two events per command: the call the moment Gemma has written it (the pick starts on
         # it), then the whole answer with the words Gemma heard and the seconds it took.
@@ -428,12 +453,20 @@ class DemoStack:
             on_call=session.command_received,
             on_command=lambda answer: session.transcript_received(answer, client.last_total_s),
             on_level=session.on_level, on_busy=session.on_busy,
+            # Says in the picture whose microphone is read, or why none is: now and at every change.
+            on_microphone=session.microphone_changed,
         )
-        if not self.listener.opened.wait(wait_s) or self.listener.error:
-            session.microphone_failed(self.listener.error or f"not opened within {wait_s:.0f} s")
+        # Also without a microphone on this machine the listener takes a browser's sound.
+        session.hear_browser = self._hear_browser
+        if not self.listener.opened.wait(wait_s):
+            session.microphone_failed(f"not opened within {wait_s:.0f} s")
             return False
-        session.say("listening; say a command", "note")
-        return True
+        return self.listener.error is None
+
+    def _hear_browser(self, rate: int, samples: int):
+        """A browser asks to send its microphone's sound: the listener's sound for it, or None."""
+        listener = self.listener
+        return None if listener is None else listener.browser_sound(rate, samples)
 
     def close(self) -> None:
         for part, close in (

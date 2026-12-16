@@ -10,6 +10,7 @@ twelve sentences and the second voice from that project under its present name,
 
 from __future__ import annotations
 
+import threading
 import time
 
 import numpy as np
@@ -176,3 +177,36 @@ def stand_in_microphone(pcm: bytes, rate: int, on_end):
             return chunk, False
 
     return Microphone
+
+
+class Speaker:
+    """A microphone somewhere else that sends its sound, as a browser does with the live view's button:
+    ``pcm`` in frames of ``samples`` samples, each handed to ``send`` at its place on the sample clock
+    (a microphone delivers no faster), then the microphone's quiet, frame after frame, until ``stop``.
+    ``error`` is what ``send`` raised, when it did: the sending ends there."""
+
+    def __init__(self, send, pcm: bytes, rate: int, samples: int) -> None:
+        self._send, self._pcm, self._rate, self._samples = send, pcm, rate, samples
+        self._enough = threading.Event()
+        self.error: Exception | None = None
+        self.frames = 0  # frames sent
+        self._thread = threading.Thread(target=self._run, daemon=True, name="speaker")
+        self._thread.start()
+
+    def _run(self) -> None:
+        size, quiet = self._samples * 2, np.full(self._samples, OFFSET, "<i2").tobytes()
+        began = time.monotonic()
+        try:
+            while not self._enough.is_set():
+                rest = began + self.frames * self._samples / self._rate - time.monotonic()
+                if rest > 0:
+                    time.sleep(rest)  # the microphone's own clock, as in ``stand_in_microphone``
+                frame = self._pcm[self.frames * size:(self.frames + 1) * size]
+                self._send(frame if len(frame) == size else quiet)
+                self.frames += 1
+        except Exception as error:  # the receiving side closed
+            self.error = error
+
+    def stop(self) -> None:
+        self._enough.set()
+        self._thread.join(30)

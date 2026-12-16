@@ -15,7 +15,10 @@ What the cell shows is an ordinary HTML output: an image whose address is the
 page's stream, a text box and two buttons that ask the page for an action, and
 under them a line of example commands (``EXAMPLE_COMMANDS``). In a JupyterLab
 page of the notebooks' server the output asks that server, which relays the page
-(``_address``), so the view also works in a browser on another computer. No
+(``_address``), so the view also works in a browser on another computer. There
+the output also has a button that sends the browser's own microphone to the
+demo (``_microphone``): the kernel's machine does not hear a person at another
+computer. No
 notebook widget is used, so the picture and the controls are still there, and
 live, after the notebook was moved into another window (``demo_page`` says why
 widgets were not). The cell that shows the view returns at once. So does the
@@ -39,6 +42,8 @@ from so101_smolvla_sam3.cube_commands import TEMPLATES
 from so101_smolvla_sam3.demo import DemoSession
 from so101_smolvla_sam3.demo_console import FRAME_SHAPE, SILENT_AFTER_S, compose, jpeg
 from so101_smolvla_sam3.demo_page import PIXEL, DemoPage
+from so101_smolvla_sam3.voice.continuous import FRAME_MS
+from so101_smolvla_sam3.voice.settings import load_settings
 
 
 # The page's one-pixel image as an address that holds its own data. The picture starts as this when the
@@ -66,6 +71,94 @@ def _asks(page: DemoPage, action: str) -> str:
     """Script for an HTML attribute: ask the page for ``action`` as an image (the one request the
     notebook page's policy lets an output make to a local server). The number makes each ask new."""
     return f"new Image().src={_address(page, f'/do?action={action}&n=')}+Date.now()"
+
+
+# The button that sends the browser's microphone, as it reads before and while it does.
+MICROPHONE_IDLE = "use this browser's microphone"
+MICROPHONE_BUSY = "stop using this browser's microphone"
+
+# What that button does, as the script of its "onclick" (RATE and SAMPLES are replaced by the sample rate
+# and the samples per frame). Pressed while it sends, it stops. Otherwise it asks the browser for the
+# microphone, with the browser's echo cancellation, noise suppression and gain control on; opens an audio
+# context at RATE, so that the browser resamples once, from the device's rate; lets an audio worklet cut
+# the sound into frames of SAMPLES 16-bit samples; and sends each frame as one binary message on a
+# WebSocket to the notebooks' server (notebook_server.DemoSoundRelay). When the WebSocket closes, by the
+# server or by the button, the capture ends and the reason the server gave stands beside the button.
+# Tried in Firefox 161 on 2026-12-16 (tests/test_demo_view_in_firefox.py): an audio context starts
+# suspended and has to be resumed, and the worklet runs once it is connected on to the context's output,
+# to which it writes nothing. The script says "window.URL": in the script of an attribute the plain name
+# "URL" is the document's address, a text (the first run in Firefox ended there with a TypeError).
+_CAPTURE = "".join(line.strip() for line in """
+(function(b){
+if(b._stop){b._stop();return}
+var says=b.nextElementSibling,stream,context,socket,ended=false;
+var end=function(why){
+if(ended)return;
+ended=true;b._stop=null;
+if(stream)stream.getTracks().forEach(function(t){t.stop()});
+if(context)context.close();
+if(socket&&socket.readyState<2)socket.close();
+b.disabled=false;b.textContent=b.dataset.idle;says.textContent=why||'';
+};
+var AC=window.AudioContext||window.webkitAudioContext;
+if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&AC&&window.AudioWorkletNode&&window.WebSocket)){
+end('This browser offers this page no microphone.');return}
+b.disabled=true;says.textContent='';
+navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})
+.then(function(s){
+stream=s;
+context=new AC({sampleRate:RATE});
+var cut='registerProcessor("so101-frames",class extends AudioWorkletProcessor{'
++'constructor(){super();this.f=new Int16Array(SAMPLES);this.n=0}'
++'process(i){var c=i[0][0];if(c){for(var k=0;k<c.length;k++){var v=c[k];'
++'this.f[this.n++]=v<-1?-32768:v>1?32767:v*32767;'
++'if(this.n===SAMPLES){this.port.postMessage(this.f.buffer,[this.f.buffer]);this.f=new Int16Array(SAMPLES);this.n=0}}}'
++'return true}})';
+return context.audioWorklet.addModule(window.URL.createObjectURL(new Blob([cut],{type:'text/javascript'})));
+})
+.then(function(){return context.resume()})
+.then(function(){
+var u=new window.URL(JSON.parse(document.getElementById('jupyter-config-data').textContent).baseUrl+b.dataset.rest,location.href);
+u.protocol=u.protocol==='https:'?'wss:':'ws:';
+socket=new WebSocket(u.href);
+socket.onclose=function(e){end(e.reason||(e.code===1000?'':'The connection to the notebook ended.'))};
+socket.onopen=function(){
+if(ended)return;
+var node=new AudioWorkletNode(context,'so101-frames');
+node.port.onmessage=function(m){if(socket.readyState===1)socket.send(m.data)};
+context.createMediaStreamSource(stream).connect(node);
+node.connect(context.destination);
+b._stop=function(){end('')};
+b.disabled=false;b.textContent=b.dataset.busy;
+};
+})
+.catch(function(e){end('The microphone could not be used: '+(e&&e.name||e))});
+})(this)
+""".splitlines())
+
+
+def _microphone(page: DemoPage) -> str:
+    """The button that sends this browser's microphone to the demo, for an output drawn in a JupyterLab
+    page of a server that relays (``page.relayed``); "" without a relay.
+
+    It is hidden until a script has found that the page is JupyterLab's (the element
+    ``jupyter-config-data``): the notebook page of VS Code or Cursor may not open the connection the
+    sound goes through (``demo_page`` quotes its policy), and there the demo listens to the machine the
+    kernel runs on, as before."""
+    if page.relayed is None:
+        return ""
+    rate = int(load_settings().listening["sample_rate"])
+    samples = rate * FRAME_MS // 1000
+    script = escape(_CAPTURE.replace("RATE", str(rate)).replace("SAMPLES", str(samples)), quote=True)
+    return (
+        f' <img src="{_PIXEL}" style="display:none" '
+        "onload=\"if(document.getElementById('jupyter-config-data'))this.nextElementSibling.style.display=''\">"
+        '<span style="display:none">'
+        f'<button data-so101="microphone" data-rest="{page.relayed}/sound?rate={rate}&amp;samples={samples}" '
+        f'data-idle="{escape(MICROPHONE_IDLE)}" data-busy="{escape(MICROPHONE_BUSY)}" style="{_BUTTON}" '
+        f'onclick="{script}">{escape(MICROPHONE_IDLE)}</button> '
+        '<span data-so101="microphone-says" style="opacity:0.8"></span></span>'
+    )
 
 
 # The controls in the editor's own colours (the variables a VS Code or Cursor page defines), with
@@ -115,8 +208,9 @@ class DemoView:
         self.drawn = threading.Event()  # set after every draw; a test clears and waits on it
 
     def html(self) -> str:
-        """The cell's output: the picture, the text box, "new layout" and "stop", and under them a
-        line of example commands."""
+        """The cell's output: the picture, the text box, "new layout" and "stop" (in a JupyterLab page
+        of a server that relays, also the button for the browser's microphone), and under them a line
+        of example commands."""
         page = self.page
         examples = ", ".join(f"&ldquo;{escape(sentence)}&rdquo;" for sentence in EXAMPLE_COMMANDS)
         cubes = f"{', '.join(BIN_CUBE_COLORS[:-1])} or {BIN_CUBE_COLORS[-1]}"
@@ -139,6 +233,7 @@ class DemoView:
             f'<input type="text" placeholder="type a command, then Enter" style="width:420px;{_BOX}" onkeydown="{typed}"> '
             f'<button style="{_BUTTON}" onclick="{_asks(page, "new_layout")}">new layout</button> '
             f'<button style="{_BUTTON}" onclick="{_asks(page, "stop")}">stop</button>'
+            f"{_microphone(page)}"
             "</div>"
             '<div style="margin-top:6px;opacity:0.8">'
             f"Say or type which cube goes into the bin, in your own words. For example: {examples}. "
@@ -157,10 +252,17 @@ class DemoView:
         self.page.on("command", self._typed)
         self.page.on("new_layout", lambda _: self._closing.is_set() or self.session.new_layout(self._next_seed()))
         self.page.on("stop", lambda _: self.close())
+        # A browser that asks to send its microphone's sound is answered by whoever listens for the
+        # session (``DemoStack.listen``); by nobody after this view was closed.
+        self.page.on_sound(self._browser_sound)
         self.page.show(jpeg(compose(self.session.snapshot, self.session.transcript, self.session.voice, time.monotonic())))
         display(HTML(self.html()))
         self._thread.start()
         return self
+
+    def _browser_sound(self, rate: int, samples: int):
+        hear = self.session.hear_browser
+        return None if hear is None or self._closing.is_set() else hear(rate, samples)
 
     def _typed(self, text: str) -> None:
         text = text.strip()
@@ -201,10 +303,12 @@ class DemoView:
         """End the render thread; the session, its page and the stack live on. The picture's last
         frame says that it is stopped: a frame from before (for one, the first, drawn before the
         microphone opened, which reads "no microphone") would otherwise stand there as if it were
-        current. A command typed after this is not taken."""
+        current. A command typed after this is not taken, and a browser that sends its microphone's
+        sound is ended: the demo listens to its machine's microphone again."""
         if self._closing.is_set():
             return
         self._closing.set()
+        self.page.end_sounds()  # a browser that sends its microphone stops: the view it belongs to is closed
         if self._watchdog is not None:
             self._watchdog.cancel()
         self.session.changed.set()  # wakes the render thread so it sees the flag

@@ -207,8 +207,12 @@ Gemma, SAM 3 and SAPIEN.
 The picture, the text box and the buttons are no notebook widgets. A small
 server inside the notebook's kernel (`src/so101_smolvla_sam3/demo_page.py`, on
 127.0.0.1 only, its address guarded by a random token) streams the picture,
-each frame pushed when it is drawn, and takes the typed command and the
-buttons; the cell shows an ordinary output that points at it. So the demo
+each frame pushed when it is drawn and followed at once by the line that
+separates it from the next (Firefox draws a frame when that line has
+arrived; until 2026-12-16 the line came with the next frame, and the last
+picture, the one that says "stopped", never showed there), and takes the
+typed command and the buttons; the cell shows an ordinary output that points
+at it. So the demo
 stays on the screen, and usable, when the notebook is moved into another
 editor window: the editor draws the output again there and it connects again.
 (Widgets do not: the Jupyter extension of VS Code and Cursor never loads them
@@ -228,12 +232,34 @@ for a signed-in user only). A browser on another computer therefore needs the
 one port it already shows JupyterLab through. In the notebook page of VS Code
 or Cursor the output asks the kernel's server itself; with the editor
 connected to another machine, the editor has to forward that server's port to
-yours, which was not tried here. The microphone is in every case the one of
-the machine the kernel runs on; without one, commands are typed. A person at
-another computer is not heard by it and types the commands as well
-(2026-12-16, in the browser of another computer: the typed command worked, the
-spoken one was not heard). The notebook says so in section 2 and in the line
-its live cell prints.
+yours, which was not tried here.
+
+The kernel opens the microphone, so it is the one of the machine the kernel
+runs on; without one, commands are typed. A person at another computer is not
+heard by it (2026-12-16, in the browser of another computer: the typed
+command worked, the spoken one was not heard). For that person the live view
+has, in a JupyterLab page, the button "use this browser's microphone".
+Pressed, it asks the browser for its microphone, with the browser's echo
+cancellation, noise suppression and gain control on; the browser resamples
+the sound to the 16 kHz the demo listens at; and the page sends it, in the
+listener's frames of 20 ms, on a WebSocket to JupyterLab's own server, which
+passes it on to the kernel (`DemoSoundRelay` in
+`src/so101_smolvla_sam3/notebook_server.py`, for a signed-in user and a page
+of that server only). The demo's listener reads that sound in place of the
+machine's microphone (`BrowserSound` in
+`src/so101_smolvla_sam3/voice/microphone.py`), one microphone at a time, so
+that no sentence reaches Gemma twice, and the voice meter's line ends in
+"(browser)". When the button is pressed again, the view is stopped or the
+browser's connection ends, the listener reads the machine's microphone again.
+A machine without a microphone takes a browser's all the same. A browser
+gives a page its microphone in a secure context only: `http://localhost`,
+the address of a forwarded port, is one; the machine's name or address with
+`http://` is not. In the notebook page of VS Code or Cursor the button is
+not shown (that page's policy allows an output images only), and a person at
+another computer types. Not measured: how Gemma hears a sentence after a
+browser's noise suppression and gain control; the suite's spoken tests send
+the recorded voice as a microphone delivers it. The notebook names the button
+in section 2 and in a line its live cell prints.
 
 One thing the demo does and the batch runner does not: a command whose 400
 steps end while the cube is still in the gripper goes on until the
@@ -547,9 +573,27 @@ JupyterLab's port only. Without a model,
 a display, and `tests/test_demo_page_relay.py` asks the real JupyterLab for a
 page's picture and actions the way a browser on another computer does. With
 either error put back, these two files fail, and so does the second run of
-the notebook. No test has a browser in it:
-that the output's script chooses the right address was run once in Chromium
-and is held to its text since.
+the notebook.
+
+Since 2026-12-16 one test file has a browser in it
+([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-browsers-microphone)).
+`tests/test_demo_view_in_firefox.py` draws the live view's output in the page
+of the launcher's JupyterLab, in Firefox without a window (driven through
+geckodriver; skipped where either is not installed), and uses it as a person
+does: the picture has to load from JupyterLab's port, a typed command, "new
+layout" and "stop" have to reach the demo, and the button "use this browser's
+microphone" has to send Firefox's stand-in microphone, a tone of 1000 Hz,
+which has to arrive as that tone in the listener's frames. Its first runs
+found two defects that no other test had seen: the button's script named
+`URL`, which in the script of an attribute is the document's address, and
+Firefox never drew the picture's last frame. Without a browser,
+`tests/test_browser_sound.py` and `tests/test_demo_page_relay.py` send the
+recorded voice the way the button does, to a listener with the real voice
+detector and a stand-in for Gemma, up to the cube in the bin. Not in any
+automated test: the browser's own question whether the page may use the
+microphone, a real microphone, JupyterLab's drawing of a cell's output (the
+test puts the output's HTML into JupyterLab's page), a browser other than
+Firefox, and the real Gemma hearing a sentence that came from a browser.
 
 The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
 

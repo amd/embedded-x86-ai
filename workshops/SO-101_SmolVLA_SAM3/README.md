@@ -531,7 +531,7 @@ The pins come from the [ROCm 10.1.0 pip install](https://rocm.docs.amd.com/en/do
 
 | Target | What it does |
 |---|---|
-| `make setup-env` | `scripts/setup_env.sh`: `.venv` with the ROCm 10.1.0 packages and Torch for gfx1151 (from AMD's index; `--prerelease=allow`, because the torchvision pin 0.29.0a0 and its device package are pre-releases), LeRobot held to `constraints.txt` (without the pins uv takes the PyPI Torch with NVIDIA's CUDA stack), Qt 6 for the utilization table, the packages of `pyproject.toml` (MuJoCo, PyYAML, the voice and notebook packages, pytest), and a check that Torch sees the graphics. |
+| `make setup-env` | `scripts/setup_env.sh`: `.venv` with the ROCm 10.1.0 packages and Torch for gfx1151 (from AMD's index; `--prerelease=allow`, because the torchvision pin 0.29.0a0 and its device package are pre-releases), LeRobot held to `constraints.txt` (without the pins uv takes the PyPI Torch with NVIDIA's CUDA stack), Qt 6 for the utilization table, the packages of `pyproject.toml` (MuJoCo, PyYAML, the voice and notebook packages, pytest with pytest-timeout), and a check that Torch sees the graphics. |
 | `make setup-voice` | `scripts/setup_voice.sh`, for the backend of `configs/models.toml`. `npu` (the default): FastFlowLM 1.0.10 or later, which `make install-flm` installs, and its Gemma 4 model in `~/.config/flm/models` (8.5 GB; `FLM_MODEL_PATH` moves the base folder `~/.config/flm`). `igpu`: llama.cpp built with HIP under `third_party/` against the system ROCm 10.2.0 for this machine's graphics, and the two Gemma files in the Hugging Face cache. No model is stored in the workshop. `--check` only says what is missing; `--backend igpu\|npu` sets up the other one. |
 | `make setup-sapien` | `scripts/setup_sapien_env.sh`: the SAPIEN twin's source in `third_party/` and `.venv-sapien`. |
 | `make setup-motion` | `scripts/setup_motion.sh`: the SmolVLA checkpoint of `configs/models.toml` (`[motion]`, 1 GB) and the language model its config names (`HuggingFaceTB/SmolVLM2-500M-Video-Instruct`) in the Hugging Face cache. |
@@ -682,7 +682,11 @@ limit is of the whole wait, also where the wait is a loop of reads: on
 read and none on the loop, and did not end. `tests/test_limits.py` puts a
 sender that never stops, a program that never says the awaited line and a
 page that keeps the browser busy in front of these waits; each has to end at
-its limit. The suite as a whole has no limit per test.
+its limit. Beside its own waits every test of the suite has one limit,
+1200 s for the test with its fixtures (pytest-timeout, `timeout` in
+`pyproject.toml`; the longest run of the whole suite took 923 s): a test over
+it fails at the line where it stands, and the run goes on to the next test.
+Without the plugin pytest refuses to run; `make setup` installs it.
 
 The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
 

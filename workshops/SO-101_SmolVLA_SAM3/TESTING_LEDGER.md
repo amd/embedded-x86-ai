@@ -5234,3 +5234,59 @@ passed, 0 failed.
   output without a limit (its two tests are skipped on this machine, which
   is not in `tests/utilization_machines.py`), and the suite has no limit per
   test.
+
+<a id="t-2026-12-16-one-limit-for-every-test"></a>
+## 2026-12-16 — One limit for every test of the suite: pytest-timeout, 1200 s
+
+The entry before ends with "the suite has no limit per test". The user
+decided for one, with pytest-timeout.
+
+**What it needs, and what this machine has.** pytest-timeout 2.4.0 (MIT, a
+wheel of 14 kB) requires Python 3.7 or later and pytest 7.0.0 or later; the
+workshop's `.venv` has Python 3.12.3 and pytest 9.2.0. Its method `signal`
+needs the signal SIGALRM, which Linux has, and breaks when the code under
+test uses that signal itself: no file under `src` or `tests` does.
+
+**Changed.** `pyproject.toml`: `pytest-timeout>=2.4` in the extra `test`,
+which `scripts/setup_env.sh` installs at every `make setup`; and in pytest's
+settings `timeout = 1200`, `timeout_method = "signal"` and
+`required_plugins = ["pytest-timeout"]`. The limit is of one test with its
+fixtures. 1200 s is above the longest run of the whole suite (923 s for 524
+scenarios, the entry of 08:14 this day; the longest single test was not
+recorded) and above the 900 s that `tests/test_demo_notebook.py` gives one
+cell with the real models. With `signal` the test is interrupted where it
+stands and fails there, and the run goes on (the plugin's documentation
+adds that the stacks of the test's other threads are written to the error
+output; not tried here); with the other method, `thread`, the whole run
+would end.
+Without the plugin pytest now refuses to run ("Missing required plugins"),
+where it would have run without a limit and with a warning about an unknown
+setting.
+
+A test's own waits keep their own limits (`tests/limits.py`): that is where
+a missing event is to fail, within a minute. The suite's limit is for a wait
+that no test bounds, such as `_start` in `tests/test_utilization_window.py`.
+
+**Tests** (`tests/test_limits.py`, 3 new of 8; each runs pytest itself with
+the workshop's settings on a test whose loop never ends):
+
+- the head of a run names the limit: 1200.0 s, method `signal`, fixtures
+  included;
+- with the limit set to 1 s the test that never ends fails with "Timeout
+  (>1.0s) from pytest-timeout" at a line of its loop, the test after it
+  passes, and pytest ends with status 1;
+- with the plugin switched off pytest ends with status 4 and runs nothing.
+
+| Run, the fifteen test files of the entry before, without a model | Scenarios | Passed | Failed | Wall-clock time |
+|---|---|---|---|---|
+| 19:19, the limit in force | 321 | 320 | 1 | 182.99 s |
+| 19:23, after the correction below | 321 | 321 | 0 | 172.42 s |
+
+The one failure was the second new test itself: it required the interrupted
+test to stand on line 6 of its file, and the signal found it on line 7, the
+other line of the same loop. The test now takes either. After that
+`tests/test_limits.py` alone, three runs: 8 scenarios, 8 passed, 0 failed,
+each time.
+
+**Not measured.** The whole suite with the limit in force, and with it the
+tests with the real models under pytest-timeout's signal.

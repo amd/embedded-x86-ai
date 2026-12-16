@@ -27,7 +27,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest"]
+# pytest-timeout gives every test one limit (tool.pytest.ini_options, below).
+test = ["pytest", "pytest-timeout>=2.4"]
 # The notebooks' kernel and JupyterLab (notebooks/run_notebooks.sh) and the notebook tests. The
 # demo notebook's live picture and controls need no package: so101_smolvla_sam3.demo_page serves them.
 # ipywidgets is for tqdm, the progress bars of the Hugging Face libraries: in a kernel without it tqdm writes
@@ -44,3 +45,14 @@ so101_smolvla_sam3 = ["*.qml"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"
+# One limit for every test, its fixtures included (pytest-timeout). A wait that no test bounds fails its
+# test here, at the line where the test stands, and the run goes on to the next test; on
+# 2026-12-16 such a wait kept a run going until it was killed (tests/limits.py says how a test bounds
+# its own waits, which is where a missing event is to fail). 1200 s is above the longest run of the
+# whole suite, 923 s for its 524 scenarios (2026-12-16), and above the 900 s that
+# tests/test_demo_notebook.py gives one cell with the real models.
+# "signal" interrupts the test where it stands; the other method, "thread", ends the whole run.
+# required_plugins: without the plugin pytest refuses to run, where it would run without a limit.
+timeout = 1200
+timeout_method = "signal"
+required_plugins = ["pytest-timeout"]

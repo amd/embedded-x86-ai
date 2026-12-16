@@ -699,7 +699,7 @@ place: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 | [`sam3-tracker-rocm`](https://github.com/harrysungit/sam3-tracker-rocm) v0.4.0-rc1, the code | Apache-2.0 | its `LICENSE` |
 | The SAM 3 model files | the SAM License, Meta's own terms (last updated 2025-11-19); its conditions were not analysed here | `model/sam3/LICENSE` in that checkout |
 | The Gemma 4 E4B files [`ggml-org/gemma-4-E4B-it-GGUF`](https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF) (the `igpu` backend) | Apache-2.0 | its model card |
-| FastFlowLM and its Gemma 4 build (the `npu` backend) | an AMD project (`github.com/ROCm/FastFlowLM`); no third-party question, on the user's word of 2026-11-29. Its licence file was not read here | – |
+| FastFlowLM and its Gemma 4 build (the `npu` backend) | an AMD project (`github.com/ROCm/FastFlowLM`), so not counted as other people's material here. Its licence file was not read here | – |
 | llama.cpp, at the commit of `configs/models.toml` | MIT | `third_party/llama.cpp/LICENSE` |
 | Silero VAD 6.2.3, ONNX Runtime, sounddevice | MIT | package metadata |
 | PySide6-Essentials (the utilization table) | LGPL-3.0-only, or GPL-2.0-only, or GPL-3.0-only | package metadata |
@@ -731,7 +731,7 @@ of the table above and one group of files in this repository.
   voice, 6 in a second voice) are in this repository. They were made with
   LFM2.5-Audio-1.5B, a text-to-speech model of Liquid AI, and are kept under
   that model's licence, whose text lies beside them, as in the project they
-  were taken over from (`~/GitHub/listening_and_seeing`). The licence grants
+  were taken over from. The licence grants
   commercial use only to a legal entity whose annual revenue is below 10
   million US dollars (its sections 1 and 5). Whether a sound the model made
   is "the Work or a Derivative Work" in the licence's sense, and what that

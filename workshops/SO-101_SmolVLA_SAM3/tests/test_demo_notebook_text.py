@@ -1,9 +1,10 @@
 """The words of notebooks/pick_place_demo.ipynb that other files depend on. No model and no kernel.
 
-- Every mention of the README is a link by web address to a section the README has; the flow diagram is one of
-  them, a section of its own ("Flow diagram") whose heading stands directly above the diagram. A web address,
-  because in an editor a relative link opens the README as text, where the diagram is not drawn. Which
-  repository and branch the address names is not held here: it changes when the branch is merged.
+- Every mention of the README is a link by relative path (``../README.md#...``) to a section the README has;
+  the flow diagram is one of them, a section of its own ("Flow diagram") whose heading stands directly above
+  the diagram. A relative path, so that the link names no repository and no branch: until 2026-12-16 it was a
+  web address, which named a fork and its branch. In an editor a relative link opens the README as text,
+  where the diagram is not drawn; on GitHub it is drawn.
 - Its sections are numbered 1, 2, 3 in a row: tests/test_demo_notebook.py finds the cells by those numbers.
 - It has one table. The stages in full and the compute placement are the README's tables; until 2026-12-01 the
   notebook repeated both.
@@ -63,14 +64,15 @@ def _targets(readme: str) -> set:
 def test_every_mention_of_the_readme_is_a_link_to_a_place_the_readme_has_the_flow_diagram_among_them():
     text = "\n".join(_markdown())
     links = re.findall(r"\]\(([^)\s]+)\)", text)
-    assert links and all(link.startswith("https://github.com/") for link in links), links
-    assert "../README.md" not in text  # the README is linked, not named as a path
+    assert links and all(link.startswith("../README.md#") for link in links), links
+    assert "github.com" not in text and "/blob/" not in text  # no repository and no branch is named
+    assert text.count("../README.md") == len(links)  # the README is linked, not named as a path beside a link
     readme = README.read_text(encoding="utf-8")
     targets = _targets(readme)
     named = []
     for link in links:
         address, _, name = link.partition("#")
-        assert address.endswith("/workshops/SO-101_SmolVLA_SAM3/README.md"), link
+        assert (NOTEBOOK.parent / address).resolve() == README, link
         assert name in targets, f"{link}: the README has no such place"
         named.append(name)
     assert {"flow-diagram", "why-sam-3-is-needed", "compute-placement", "live-demo",

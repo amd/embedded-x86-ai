@@ -5559,3 +5559,100 @@ browser, sound device or JupyterLab of the test was left.
 - The file's first two tests at `d521a73`, and the rest of the suite with
   the real models.
 - The user's solution on the k3s cluster was not started again.
+
+<a id="t-2026-12-17-the-whole-suite-at-a307143"></a>
+## 2026-12-17 — The whole suite at `a307143`, on the second machine
+
+The last run of the whole suite was at `8cef769` (2026-12-16, 08:14, 546
+tests collected in 47 test files). The 23 commits after it were each tested
+with the test files they bear on. The user gave the permission for a run of
+the whole suite at the head, for the pull request's section "Automated
+testing".
+
+**Before the launch** (07:46): nothing listened on the ports 8082 and 8888,
+22.7 GiB of 31.9 GiB memory available, load average 0.44,
+`scripts/check_setup.py` exit 0 (with its warning that the locked-memory
+limit is 3982 MiB), 627 tests collected in 54 test files. The solution of
+the user's other project on the machine's k3s cluster was still stopped
+(the entry before).
+
+| Run, at commit `a307143` | Time, exit status | Command | Scenarios | Passed | Failed |
+|---|---|---|---|---|---|
+| `so101-suite-1217-074807` (tmux) | 07:48:07, ended by the agent at 07:58, exit file 137 | `env -u DISPLAY -u WAYLAND_DISPLAY -u SO101_DEMO_PAGE_ROUTE timeout 3600 make test` | no result: a wrong launch, see below | | |
+| `so101-suite-1217-075855` (tmux) | 07:58:55 to 08:21:55, exit 0, 1376.65 s in pytest | `env -u DISPLAY -u WAYLAND_DISPLAY make test` (`/tmp/so101-runs/so101-suite-1217-075855.log`); `make test` took its virtual display from `xvfb-run` | 605 | 605 | 0 |
+
+Beside the 605 scenarios that ran, 21 were skipped and 1 is an expected
+failure (627 collected). Skipped: 11 tests of the `igpu` voice backend (no
+`llama-server`), 10 tests of the utilization table ("this machine is not in
+tests/utilization_machines.py"). The expected failure is
+`test_real_sapien_bin_task_does_not_place_the_cube_into_the_resting_hand`.
+The same 21 and the same one as in the run at `8cef769`.
+
+**The first launch is no result.** The agent had put `timeout 3600` around
+the command. `timeout` runs its command in a process group of its own, which
+in a tmux session is a background group of the terminal; `ffmpeg`, started
+by `tests/clip_reading.py:23` without a standard input of its own, read from
+the terminal, and the system stopped the whole group (`make`, pytest and
+`ffmpeg` in state `T`; process group 3736912, the terminal's foreground
+group 3736901) in `tests/test_clips.py`, after 31 tests. Nothing of the
+workshop is at fault (`AGENT_MISTAKES.md`).
+
+**Per group of test files** (counted from the summary lines of the run's
+log by `/tmp/so101-runs/table.py`; the groups are those of the pull
+request's table):
+
+| What is tested | Test files | Passed | Failed | Skipped |
+|---|---:|---:|---:|---:|
+| The setup: `test_setup_targets`, `test_install_flm`, `test_notebooks_launcher`, `test_sam3_reference_env`, `test_models` | 5 | 52 | 0 | 0 |
+| Both notebooks with the real models: `test_demo_notebook` (8), `test_voice_notebook` (2) | 2 | 10 | 0 | 0 |
+| The demo notebook's text: `test_demo_notebook_text` | 1 | 8 | 0 | 0 |
+| The demo's session and live view on a stand-in scene: `test_demo`, `test_demo_console`, `test_loading_messages` | 3 | 30 | 0 | 0 |
+| The live view in a browser, without a model: `test_demo_page_relay`, `test_demo_view_in_firefox`, `test_demo_view_in_chromium`, `test_browser_sound`, `test_browser_microphone_device` | 5 | 55 | 0 | 0 |
+| The voice path without a Gemma server: `test_voice_commands`, `test_voice_continuous`, `test_voice_recordings`, `test_cube_commands`, `test_spoken_track_score` | 5 | 223 | 0 | 0 |
+| The real Gemma 4 on the NPU: the four `test_gemma_*_integration` files | 4 | 12 | 0 | 11 |
+| SAM 3: `test_sam3_outlines`, `test_sam3_three_cubes_integration`, `test_picture_editor` | 3 | 17 | 0 | 0 |
+| The pick-and-place loop: `test_pick_place`, `test_three_cube_rollout`, `test_bin_layouts`, `test_feeds_video` | 4 | 48 | 0 | 0 |
+| The SAPIEN twin: the five `test_sapien_*` files (and the expected failure) | 5 | 76 | 0 | 0 |
+| The MuJoCo twin, its tools and the shared geometry: `test_action_scale`, `test_adapter`, `test_clips`, `test_expert`, `test_grasp_geometry`, `test_reachable_workspace`, `test_record`, `test_sim`, `test_table_view`, `test_track`, `test_vla_test` | 11 | 51 | 0 | 0 |
+| The utilization and power table, and the demo's start without a display: the four `test_utilization*` files, `test_meters_without_display` | 5 | 15 | 0 | 10 |
+| The tests' limits: `test_limits` | 1 | 8 | 0 | 0 |
+| **Total** | **54** | **605** | **0** | **21** |
+
+**The demo notebook's eight scenarios**, all with the real Gemma 4 on the
+NPU, SAM 3, SmolVLA and SAPIEN: the run of all cells on a display (1), the
+run from another computer without a display, with a typed and a spoken
+command (1), and the three cubes spoken into a browser's microphone that
+starts with nothing pressed (6). The first two had not been run since the
+live view lost its button (`d521a73`). What the six printed, in the order
+they ran; it is the second sample of each, after the run
+`so101-three-cubes-1216-220338`:
+
+| Browser | Sentence played | What Gemma heard, and the time of its request as the transcript gives it | Cube | In the bin at the end | Microphone | Listener's overflows | Errors in the transcript |
+|---|---|---|---|---|---|---|---|
+| Chrome for Testing 158 (headless shell) | "pick up the red cube" | "pick up the red cube", 1.94 s | red | yes | browser | 0 | none |
+| Chrome for Testing 158 (headless shell) | "pick up the green cube" | "pick up the green cube", 1.94 s | green | yes | browser | 0 | none |
+| Chrome for Testing 158 (headless shell) | "pick up the blue cube" | "pick up the blue cube", 1.97 s | blue | yes | browser | 0 | none |
+| Firefox 161.0 | "pick up the red cube" | "pick up the red cube", 1.98 s | red | yes | browser | 0 | none |
+| Firefox 161.0 | "pick up the green cube" | "pick up the green cube", 1.95 s | green | yes | browser | 0 | none |
+| Firefox 161.0 | "pick up the blue cube" | "pick up the blue cube", 1.95 s | blue | yes | browser | 0 | none |
+
+The test's record holds the times of Gemma's requests and not their numbers
+of prompt tokens and generated tokens.
+
+**The limit of 1200 s for one test** (pytest-timeout) was in force for the
+whole suite for the first time. No test reached it. The whole run took
+1376.65 s, more than that limit, which bounds one test and not the run; the
+comment in `pyproject.toml` and the README said the limit is above the
+longest run of the whole suite (923 s) and now give both figures. The time
+of each single test was not recorded (the run has no `--durations`).
+
+After the run nothing listened on the ports 8082 and 8888, and no Gemma
+server, virtual display or browser of the run was left.
+
+**Not measured.**
+
+- The 21 skipped tests, on this machine.
+- A person's voice, a browser on another computer than the kernel's, and the
+  notebooks opened in VS Code or Cursor: the manual tasks of the pull
+  request.
+- The longest single test of the suite.

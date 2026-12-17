@@ -623,8 +623,9 @@ make test   # which runs, on $DISPLAY (:0 if unset; a virtual display from xvfb-
 env DISPLAY=:0 PYTHONPATH=src .venv/bin/python -m pytest tests -v --tb=short -rA -s
 ```
 
-The whole suite takes about 16 minutes on this machine (963 s on 2026-12-14)
-and uses the real Gemma 4, SAM 3, SmolVLA and the SAPIEN twin where a test is
+The whole suite takes about 23 minutes (1377 s for its 627 tests on
+2026-12-17, on the second machine named below; 963 s for the 512 tests of
+2026-12-14) and uses the real Gemma 4, SAM 3, SmolVLA and the SAPIEN twin where a test is
 about them; such a test is skipped, with the reason, when its setup is not on
 the machine. It opens the microphone and, for a few of its tests, the small
 utilization window on the screen: leave that window alone while the suite
@@ -645,10 +646,14 @@ with the 40 mm cube and on 3 of 200 with the 20 mm cube
 On a second machine with the same processor, where the workshop was set up
 on 2026-12-15 with `make setup`
 ([the ledger](TESTING_LEDGER.md#t-2026-12-15-setup-and-suite-on-a-second-machine)),
-the full run of 2026-12-16
-([the ledger](TESTING_LEDGER.md#t-2026-12-16-suite-on-the-second-machine)):
-546 tests, 524 passed, 21 skipped, 1 expected failure (the same), none
-failed, in 923 s. Skipped there: 11 tests of the `igpu` voice backend, whose
+the full run of 2026-12-17
+([the ledger](TESTING_LEDGER.md#t-2026-12-17-the-whole-suite-at-a307143)):
+627 tests, 605 passed, 21 skipped, 1 expected failure (the same), none
+failed, in 1377 s. The full run before it there, on 2026-12-16
+([the ledger](TESTING_LEDGER.md#t-2026-12-16-suite-on-the-second-machine)),
+before the tests with a browser in them were written: 546 tests, 524
+passed, 21 skipped, the same expected failure, none failed, in 923 s.
+Skipped in both: 11 tests of the `igpu` voice backend, whose
 `llama-server` `make setup` does not build while `backend = "npu"`, and 10
 tests of the utilization table, which need that machine's thresholds in
 `tests/utilization_machines.py`.
@@ -745,7 +750,8 @@ sender that never stops, a program that never says the awaited line and a
 page that keeps the browser busy in front of these waits; each has to end at
 its limit. Beside its own waits every test of the suite has one limit,
 1200 s for the test with its fixtures (pytest-timeout, `timeout` in
-`pyproject.toml`; the longest run of the whole suite took 923 s): a test over
+`pyproject.toml`; the whole suite ran with it on 2026-12-17 and no test
+reached it): a test over
 it fails at the line where it stands, and the run goes on to the next test.
 Without the plugin pytest refuses to run; `make setup` installs it.
 

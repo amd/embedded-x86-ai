@@ -48,9 +48,10 @@ addopts = "-v --tb=short"
 # One limit for every test, its fixtures included (pytest-timeout). A wait that no test bounds fails its
 # test here, at the line where the test stands, and the run goes on to the next test; on
 # 2026-12-16 such a wait kept a run going until it was killed (tests/limits.py says how a test bounds
-# its own waits, which is where a missing event is to fail). 1200 s is above the longest run of the
-# whole suite, 923 s for its 524 scenarios (2026-12-16), and above the 900 s that
-# tests/test_demo_notebook.py gives one cell with the real models.
+# its own waits, which is where a missing event is to fail). 1200 s is above the 900 s that
+# tests/test_demo_notebook.py gives one cell with the real models, and was above the run of the whole
+# suite when it was set (923 s for 524 scenarios, 2026-12-16). The whole suite of 2026-12-17, 605
+# scenarios in 1377 s, ran with this limit and no test reached it.
 # "signal" interrupts the test where it stands; the other method, "thread", ends the whole run.
 # required_plugins: without the plugin pytest refuses to run, where it would run without a limit.
 timeout = 1200

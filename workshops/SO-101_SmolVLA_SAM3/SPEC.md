@@ -630,8 +630,9 @@ built after them (`src/so101_smolvla_sam3/demo.py`, `pick_place.py`).
   2 degrees a step and holds that pose for 10 steps
   (`PickPlaceScene._go_home`). The batch runner's commands stay 400 steps
   ([`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-11-24-cube-in-the-gripper-when-the-steps-end)).
-- **"Run All" leaves the demo running** (2026-11-23). The notebook's last
-  cell shows a button; only pressing it stops the parts.
+- **"Run All" leaves the demo running** (2026-11-23; not so for part of
+  2026-12-17, see "The demo ends with its kernel" below). The notebook has
+  no cell that stops anything.
 - **The picture and the controls are no notebook widgets** (2026-12-01; the
   paragraph above still says `ipywidgets.Image` and widget callbacks). The
   user moved the notebook into another editor window and the picture, the
@@ -663,16 +664,64 @@ built after them (`src/so101_smolvla_sam3/demo.py`, `pick_place.py`).
   whose environment holds `VSCODE_CWD` or `VSCODE_PID`, and that the
   notebooks' server does not relay, shows an `ipywidgets` `Image`, `Text`
   and `Button`s (`by_kernel_connection` in
-  `src/so101_smolvla_sam3/demo_page.py`, `DemoView.widgets` and
-  `StopControl.show` in `src/so101_smolvla_sam3/demo_view.py`), with the
+  `src/so101_smolvla_sam3/demo_page.py`, `DemoView.widgets` in
+  `src/so101_smolvla_sam3/demo_view.py`; the view's "stop" button and the
+  stop cell's button of that day are gone, see the next item), with the
   editor's window on the kernel's machine as well as on another computer.
   Every other kernel shows the HTML output of the item above. The price is
   the one that item names: after the notebook was moved into another editor
-  window the widgets are gone in it, and the live cell and the stop cell are
-  run again. A command typed while another cell runs is taken when that cell
+  window the widgets are gone in it, and the live cell is run again. A
+  command typed while another cell runs is taken when that cell
   has ended; the picture goes on meanwhile. Not measured: that VS Code or
   Cursor draws the widgets
   ([`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-12-17-the-live-view-in-an-editors-kernel)).
+- **The demo ends with its kernel; the notebook has no stop cell and no stop
+  button** (2026-12-17). The day in order. In an editor's kernel the "stop
+  everything" button stayed on "stopping everything" and said nothing,
+  because nothing wrote the result of the stop anywhere, and the live view
+  had a "stop" button of its own. On the user's word ("running the cell
+  should stop everything and print status of what is stopped and
+  confirmation of success") both buttons and `StopControl` were removed and
+  the notebook's last cell became `stack.close()`. Then the user restarted
+  the notebook and ran all cells, and the live view read "stopped, run the
+  live cell again": "Run All" ran the stop cell last and ended the demo it
+  had just started (the same fault as on 2026-11-23, when the stop cell
+  was made a button). The user then asked that a restart of the kernel, the
+  closing of the browser or the closing of the notebook in the editor tear
+  the demo down, by the canonical way, and suggested cleaning up at the
+  start; asked whether the stop cell should stay, the user chose that
+  section 3 goes: the demo ends when the kernel restarts, dies or the
+  notebook closes, and a new start also cleans up what is left.
+  - **What ends each part** (`src/so101_smolvla_sam3/process_lifetime.py`),
+    for each way the kernel can end (orderly exit, exception, interrupt,
+    terminate, kill; a killed kernel runs no `finally` and no `atexit`): the
+    Gemma server is started through `setpriv --pdeathsig TERM`, so that the
+    operating system sends it SIGTERM when the thread that started it ends
+    (the notebook's cells run on the kernel's main thread, which lives as
+    long as the kernel); the SAM 3 worker and the simulator's worker end when
+    the stream they read from the kernel ends. Measured with a real kernel
+    and the real models, 2026-12-17: killed with SIGKILL, the kernel's three
+    parts all ended and nothing answered on Gemma's port
+    (`tests/test_demo_notebook.py`, the second test); the same after the
+    kernel's orderly shutdown (the first test).
+  - **What the next start ends** (`DemoStack.begin`, called by `start`): the
+    stack this kernel started before, by `DemoStack.close`, with a line for
+    each part ("stopped" or "not running"); then every process that the file
+    `demo-processes.json` in the log folder names and that still runs as the
+    very process it names (`Registry.end_leftovers`: process number and the
+    time that process started, field 22 of `/proc/<pid>/stat`, so a number
+    another program holds now is left alone), each said as "left over from an
+    earlier start". A part that cannot be ended is named and its row kept;
+    the start fails naming it. The wait for a process to end is one bounded
+    wait on its `pidfd`, SIGTERM first and SIGKILL after it. `DemoStack.close`
+    remains the one place that decides what stopping means.
+  - **Not covered, said to the user:** a notebook or a browser tab that is
+    closed while its kernel stays alive leaves the demo running until the
+    kernel ends or the next start (whether VS Code, Cursor or JupyterLab end
+    the kernel on closing was not measured); a kernel killed between a part's
+    start and its entry in the file relies on the operating system alone; and
+    the utilization table is a program of its own that outlives kernels, on
+    purpose (`utilization_meters.py`): it is closed with its "×".
 
 <a id="s-5-parts-and-what-each-one"></a>
 ## 5. Parts and what each one owns

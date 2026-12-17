@@ -598,13 +598,18 @@ class Listener:
         """Return when the microphone thread ends, by ``stop`` or by itself."""
         self._threads[1].join(timeout)
 
-    def stop(self) -> None:
-        """End both threads and wait for them."""
+    def stop(self, timeout_s: float = 5.0) -> None:
+        """End both threads and wait for them, at most ``timeout_s`` for each. Raises when one still
+        runs then (a request that Gemma has not answered): the listener is not stopped, and the
+        caller is told, not left to think it is."""
         self._stop.set()
         self.sound.end()  # the microphone thread's read returns
         self.audio.close()  # ends the request thread's wait for speech
         for thread in self._threads:
-            thread.join(timeout=5.0)
+            thread.join(timeout=timeout_s)
+        running = [thread.name for thread in self._threads if thread.is_alive()]
+        if running:
+            raise RuntimeError(f"{' and '.join(running)} still running {timeout_s:g} s after the stop")
 
     def _request(self, on_command, on_busy, on_call) -> None:
         listening = self.settings.listening

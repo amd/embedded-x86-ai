@@ -1,4 +1,4 @@
-"""The live view in a browser: its picture, its text box and its buttons in JupyterLab's own page.
+"""The live view in a browser: its picture, its text box and its button in JupyterLab's own page.
 
 The live view failed twice on 2026-12-16 where no test looked, in a browser: the picture did not arrive
 (the browser ran on another computer), and the spoken command was not heard (the kernel listened to its
@@ -6,7 +6,7 @@ own machine's microphone). The tests of the relay (``test_demo_page_relay``) ask
 a browser would, but run no script of the output. Here the output's HTML is drawn in the page of a real
 JupyterLab, started as ``notebooks/run_notebooks.sh`` starts it, in the machine's Firefox without a
 window (``firefox.Firefox``), and its scripts run there: the one that chooses the picture's address, the
-text box's, the buttons', and the one that sends the browser's microphone, which the picture's first
+text box's, the button's, and the one that sends the browser's microphone, which the picture's first
 frame starts and no press.
 
 The browser keeps its own autoplay policy (``firefox``), and no test presses a key or clicks before
@@ -99,8 +99,7 @@ STARTED = "arguments[arguments.length - 1](window.so101Microphones !== undefined
 HAD_A_KEY_OR_CLICK = "arguments[arguments.length - 1](navigator.userActivation.hasBeenActive);"
 PICTURE = "#so101-output img"
 TEXT_BOX = '#so101-output input[type="text"]'
-NEW_LAYOUT = "#so101-output button:nth-of-type(1)"
-STOP = "#so101-output button:nth-of-type(2)"
+NEW_LAYOUT = "#so101-output button"
 MICROPHONE = '#so101-output [data-so101="microphone"]'  # the microphone's line
 LATER = '#so101-later [data-so101="microphone"]'  # the same of an output drawn later (``DRAW_LATER``)
 
@@ -135,7 +134,7 @@ def _draw(browser, view) -> dict:
     return browser.run(DRAW, view.html(), FRAME_SHAPE[1])
 
 
-def test_in_jupyterlabs_page_the_picture_the_text_box_and_the_buttons_go_through_the_notebooks_server(server, browser, view):
+def test_in_jupyterlabs_page_the_picture_the_text_box_and_the_button_go_through_the_notebooks_server(server, browser, view):
     typed, pressed = queue.Queue(), queue.Queue()
     view.page.on("command", typed.put)
     view.page.on("new_layout", pressed.put)
@@ -150,13 +149,13 @@ def test_in_jupyterlabs_page_the_picture_the_text_box_and_the_buttons_go_through
     browser.click(button)
     assert pressed.get(timeout=EVENT_S) == ""
 
-    # "stop": the view draws one last frame, the one that says it is stopped, and none after it. The
-    # browser draws that frame (Firefox drew a frame only once the next had arrived, until 2026-12-16).
-    stop = browser.find(STOP)
-    assert browser.text(stop) == "stop"
+    # The output has no stop button: ``DemoStack.close`` closes the view (a new start does it to the demo
+    # before it), and the view draws one last frame, the one that says it is stopped, and none after it. The browser draws that
+    # frame (Firefox drew a frame only once the next had arrived, until 2026-12-16).
+    assert browser.run("arguments[arguments.length - 1](document.querySelectorAll('#so101-output button').length);") == 1
     browser.run(NEXT_FRAME)
     shown = view.page.number
-    browser.click(stop)
+    view.close()
     assert browser.run(THAT_FRAME) == FRAME_SHAPE[1]
     assert view.page.number == shown + 1  # the frame the browser drew is that one: no other was shown
 

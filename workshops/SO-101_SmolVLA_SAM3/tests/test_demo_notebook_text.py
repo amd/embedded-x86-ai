@@ -5,7 +5,9 @@
   the diagram. A relative path, so that the link names no repository and no branch: until 2026-12-16 it was a
   web address, which named a fork and its branch. In an editor a relative link opens the README as text,
   where the diagram is not drawn; on GitHub it is drawn.
-- Its sections are numbered 1, 2, 3 in a row: tests/test_demo_notebook.py finds the cells by those numbers.
+- Its sections are numbered 1, 2 in a row: tests/test_demo_notebook.py finds the cells by those numbers.
+- No cell of it tears anything down, so "Run All" leaves the demo running; the notebook says how the demo
+  ends (with its kernel) and that section 1 ends what an earlier start left.
 - It has one table. The stages in full and the compute placement are the README's tables; until 2026-12-01 the
   notebook repeated both.
 - The stages of that table are the README's, by number and name, and the README's flow diagram numbers one box
@@ -93,7 +95,7 @@ def test_every_mention_of_the_readme_is_a_link_to_a_place_the_readme_has_the_flo
 def test_the_sections_are_numbered_in_a_row_and_the_notebook_has_one_table():
     markdown = _markdown()
     numbers = [number for cell in markdown for number in re.findall(r"^## (\d+)\. ", cell, flags=re.MULTILINE)]
-    assert numbers == ["1", "2", "3"], numbers
+    assert numbers == ["1", "2"], numbers
     # A Markdown table has one line of dashes between bars under its header.
     tables = [line for cell in markdown for line in cell.splitlines() if re.fullmatch(r"\|(-+\|)+", line.replace(" ", ""))]
     assert len(tables) == 1, tables
@@ -177,7 +179,7 @@ def test_the_whole_notebook_keeps_the_three_words_apart():
 def test_section_2_says_where_the_example_commands_are_printed_and_quotes_one_of_them():
     section = next(cell for cell in _markdown() if cell.startswith("## 2. Live Demo"))
     give_a_command = section.split("**What happens.**")[0]
-    assert "example commands under the text box and the buttons" in give_a_command
+    assert "example commands under the text box and the button" in give_a_command
     quoted = re.findall(r'"([^"]+)"', give_a_command.split("Whose microphone")[0])
     assert quoted and all(sentence in EXAMPLE_COMMANDS for sentence in quoted)
 
@@ -209,9 +211,29 @@ def test_section_2_and_the_live_cell_say_whose_microphone_listens_and_that_a_bro
         assert "from another computer, for example over SSH" in place, place
         assert "you type your commands" in place and "use JupyterLab" in place, place
     controls = section.split("**Controls.**")[1].split("**How a pick ends.**")[0]
-    assert re.findall(r"^- \*\*([^*]+)\*\*", controls, re.M) == ["new layout", "stop"]  # the view's two buttons
+    assert re.findall(r"^- \*\*([^*]+)\*\*", controls, re.M) == ["new layout"]  # the view's one button
+    assert "section 3" not in "\n".join(_markdown()).lower()  # there is no stop cell to run
     assert "use this browser's microphone" not in "\n".join(_markdown())
     cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
     live = next("".join(c["source"]) for c in cells if c["cell_type"] == "code" and "stack.listen()" in "".join(c["source"]))
     # The cell prints the stack's own sentence on how to be heard, whichever microphone it is.
     assert live.rstrip().endswith("stack.listen()\nprint(stack.how_to_speak)")
+
+
+def test_no_cell_tears_the_demo_down_so_run_all_leaves_it_running_and_the_notebook_says_how_it_ends():
+    """2026-12-17, the second time (the first: 2026-11-23): a last cell that stopped the demo when it was run
+    ended the demo of everyone who ran all cells, and the live cell then read "stopped". The demo ends with
+    its kernel (``process_lifetime``); the next start ends what is left (``DemoStack.begin``). So no cell
+    stops, closes or ends anything, and the live cell is the last one."""
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    code = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
+    for source in code:
+        for teardown in ("stack.close", "close_meters", "view.close", ".stop(", "Everything is stopped"):
+            assert teardown not in source, (teardown, source)
+    assert code[-1].rstrip().endswith("stack.listen()\nprint(stack.how_to_speak)")  # the live cell comes last
+    text = "\n".join(_markdown())
+    assert "Stop the Demo" not in text and "StopControl" not in NOTEBOOK.read_text(encoding="utf-8")
+    assert "**Ending the demo.** There is no stop cell. The demo ends when its kernel ends" in text
+    assert "section 1 ends what an earlier start left" in text
+    start = next(cell for cell in _markdown() if cell.startswith("## 1. Start the Demo Components"))
+    assert "ends them first and says which" in start

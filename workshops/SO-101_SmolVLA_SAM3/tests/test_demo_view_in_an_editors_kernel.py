@@ -28,8 +28,8 @@ from jupyter_client.manager import KernelManager
 
 from limits import EVENT_S, PROCESS_S, Deadline
 from so101_smolvla_sam3.demo_page import EDITOR_ENVS, RELAY_ENV, RELAY_ROUTE, by_kernel_connection
-from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, DemoView, StopControl
-from test_demo import _session
+from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, DemoView
+from test_demo import STOPPED_LINES, _session
 
 WORKSHOP = Path(__file__).resolve().parents[1]
 WIDGET = "application/vnd.jupyter.widget-view+json"
@@ -38,20 +38,16 @@ WIDGET = "application/vnd.jupyter.widget-view+json"
 START_CELL = """
 import hashlib, json
 from so101_smolvla_sam3.demo_console import compose, jpeg
-from so101_smolvla_sam3.demo_view import DemoView, StopControl
-from test_demo import _session
+from so101_smolvla_sam3.demo_view import DemoView
+from test_demo import _session, _stack_of
 scene, gemma, session = _session()
+stack = _stack_of(session, [])  # the real session, stand-ins for Gemma's server, SAM 3, the scene and the listener
 sha = lambda picture: hashlib.sha256(picture).hexdigest()
 """
 LIVE_CELL = "view = DemoView(session, fps=50.0).show()"
-STOP_CELL = """
-stops = []
-def stop_everything():
-    stops.append(1)
-    view.close()
-    return ['Gemma, SAM 3 and the scene stopped.']
-stop = StopControl(view, stop_everything).show()
-"""
+# What ends the demo that an earlier start of the notebook left in the same kernel (``DemoStack.begin`` calls
+# it): ``DemoStack.close``. No cell of the notebook runs it; the utilization window is not part of it.
+STOP_CELL = "stack.close()"
 
 
 class Page:
@@ -157,9 +153,11 @@ def test_the_live_cell_shows_widgets_whose_picture_is_the_demos_and_nothing_that
     # the editor's page would ask on the computer its window runs on.
     assert [sorted(data) for data in page.shown] == [[WIDGET, "text/plain"]], page.shown
     assert "127.0.0.1" not in page.said and "<img" not in page.said, page.said
-    # The same view as the HTML output: the picture, the text box, the two buttons, the example commands.
+    # The same view as the HTML output: the picture, the text box, the one button, the example commands.
+    # There is no stop button, and no stop cell either: the demo ends with its kernel.
     page.one("ImageModel"), page.one("TextModel")
-    page.one("ButtonModel", description="new layout"), page.one("ButtonModel", description="stop")
+    page.one("ButtonModel", description="new layout")
+    assert sum(has.get("_model_name") == "ButtonModel" for has in page.models.values()) == 1
     examples = page.models[page.one("HTMLModel")]["value"]
     assert all(sentence in examples for sentence in EXAMPLE_COMMANDS), examples
     # The picture the widget holds is the one the demo drew, a JPEG.
@@ -168,7 +166,7 @@ def test_the_live_cell_shows_widgets_whose_picture_is_the_demos_and_nothing_that
     assert page.models[page.one("ImageModel")]["value"][:2] == b"\xff\xd8"
 
 
-def test_a_command_entered_in_the_box_is_taken_and_the_box_emptied_and_the_two_buttons_act(page):
+def test_a_command_entered_in_the_box_is_taken_and_the_box_emptied_and_the_button_acts(page):
     box = page.one("TextModel")
     page.enters("put the green cube in the bin")
     done = "assert session.wait_idle(10); print(json.dumps([gemma.asked, scene.targets, scene.seed, session.snapshot.seed]))"
@@ -178,36 +176,30 @@ def test_a_command_entered_in_the_box_is_taken_and_the_box_emptied_and_the_two_b
     page.presses("new layout")
     assert json.loads(page.run(done))[2:] == [5, 5]
 
-    # "stop": the view is closed, and the last picture the widget gets is the one that says so. Until
-    # then every picture went to the widget as it was drawn, not this one alone.
-    before = len(page.pictures)
+
+def test_closing_the_stack_stops_everything_prints_what_stopped_and_shows_nothing_to_press(page):
+    """2026-12-17: the "stop everything" button stayed on "stopping everything" and printed nothing. Closing
+    the stack (what a new start does to an earlier one) stops the demo: its lines are the output, and the
+    widget has no button for it."""
+    done = "assert session.wait_idle(10); print(json.dumps([gemma.asked, scene.targets]))"
+    page.enters("put the green cube in the bin")
+    assert json.loads(page.run(done)) == [["put the green cube in the bin"], ["green"]]
+    # Until the stop every picture went to the widget as it was drawn, not the last one alone.
+    before, shown = len(page.pictures), len(page.shown)
     assert before > 1, before
-    page.presses("stop")
+
+    assert page.run(STOP_CELL).splitlines() == STOPPED_LINES
+    assert page.shown[shown:] == []  # the cell shows nothing: no widget, nothing to press
+    # The view is closed, and the last picture the widget gets is the one that says so.
     stopped = "print(view._closing.is_set(), sha(jpeg(compose(session.snapshot, session.transcript, session.voice, 0.0, stopped=True))))"
     closed, picture = page.run(stopped).split()
     assert closed == "True"
     page.until("the picture that says stopped to arrive", lambda: picture in page.pictures[before:])
     assert page.pictures[-1] == picture
-    # A text entered after the stop is not taken.
+    # A text entered after the stop is not taken; a second close finds nothing running.
     page.enters("put the red cube in the bin")
     assert json.loads(page.run(done))[0] == ["put the green cube in the bin"]
-
-
-def test_the_stop_cell_shows_a_widget_that_stops_nothing_when_shown_and_once_when_pressed(page):
-    shown = len(page.shown)
-    page.run(STOP_CELL)
-    assert [sorted(data) for data in page.shown[shown:]] == [[WIDGET, "text/plain"]], page.shown[shown:]
-    assert "127.0.0.1" not in page.said
-    button = page.one("ButtonModel", description="stop everything")
-    assert page.run("print(stops, stop.done)").split() == ["[]", "False"]
-
-    page.presses("stop everything")
-    assert page.run("print(stops, stop.done, stop.said)").strip() == "[1] True Gemma, SAM 3 and the scene stopped."
-    # The button says what it did and takes no second press.
-    page.until("the button to say that it stops", lambda: page.models[button]["description"] == "stopping everything")
-    assert page.models[button]["disabled"] is True
-    page._sends(button, {"method": "custom", "content": {"event": "click"}})  # a press that got through all the same
-    assert page.run("print(stops)").strip() == "[1]"
+    assert page.run(STOP_CELL).splitlines() == [line.rsplit(":", 1)[0] + ": not running" for line in STOPPED_LINES]
 
 
 # Which kernels show widgets. The environments are the ones read on 2026-12-17 (names only): of a kernel
@@ -241,13 +233,12 @@ def test_which_kernels_show_widgets_and_which_the_html_output(monkeypatch, envir
     _, _, session = _session()
     try:
         view = DemoView(session, fps=50.0).show()
-        StopControl(view, lambda: []).show()
         kinds = [type(output).__name__ for output in shown]
         if widgets:
-            assert kinds == ["VBox", "Button"] and view.picture is not None, kinds
+            assert kinds == ["VBox"] and view.picture is not None, kinds
             assert view.picture.value == view.page.frame
         else:
-            assert kinds == ["HTML", "HTML"] and view.picture is None, kinds
+            assert kinds == ["HTML"] and view.picture is None, kinds
             asks = f"{RELAY_ROUTE}/{view.page.port}/" if RELAY_ENV in environment else f'<img src="{view.page.base}/picture"'
             assert asks in shown[0].data, shown[0].data
         view.close()

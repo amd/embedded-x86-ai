@@ -28,6 +28,7 @@ from typing import Callable
 
 from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
 from so101_smolvla_sam3.demo_console import Snapshot, VoiceLevel, cubes_in_bin
+from so101_smolvla_sam3.process_lifetime import Registry
 from so101_smolvla_sam3.pick_place import (
     DEFAULT_STEPS_PER_PICK,
     PickCommand,
@@ -240,12 +241,17 @@ class DemoSession:
         with self._state:
             return self._state.wait_for(lambda: len(self.results) >= count, timeout_s)
 
-    def close(self) -> None:
+    def close(self, timeout_s: float = 600) -> None:
+        """End the worker and the page. The running pick is finished first: waits for it at most
+        ``timeout_s``, and raises when the worker still runs then (the page stays open, and a second
+        call waits again) rather than say that the session has ended."""
         with self._state:
             self._stopping = True
             self._state.notify_all()
         if self._worker.is_alive():
-            self._worker.join(timeout=600)
+            self._worker.join(timeout=timeout_s)
+        if self._worker.is_alive():
+            raise RuntimeError(f"the worker that runs the picks is still running {timeout_s:g} s after the close")
         if self.page is not None:
             self.page.close()  # after the view's last picture: the streams end on it
 
@@ -381,7 +387,17 @@ class DemoSession:
 
 
 class DemoStack:
-    """The real parts around a session: Gemma, SAM 3, SmolVLA, the SAPIEN scene, the microphone."""
+    """The real parts around a session: Gemma, SAM 3, SmolVLA, the SAPIEN scene, the microphone.
+
+    The demo ends with the kernel that started it: the Gemma server through the operating system's
+    parent-death signal, the two workers at the end of their pipe (``process_lifetime``). What is left in
+    spite of that, or because the notebook was closed in a browser while its kernel went on, is ended by the
+    next ``start``: the stack this kernel started before, and every process of an earlier start that the
+    registry file still names (``begin``)."""
+
+    # The stack this kernel started last and has not stopped: the one place that knows it, so that a
+    # second start of the notebook's first cell ends it instead of meeting its Gemma server on the port.
+    _running: "DemoStack | None" = None
 
     def __init__(
         self,
@@ -400,9 +416,28 @@ class DemoStack:
         # same share above them.
         self.give_up_after = give_up_after or steps_per_pick * GIVE_UP_AFTER // DEFAULT_STEPS_PER_PICK
         self.log_dir = Path(log_dir)
+        self.registry = Registry(self.log_dir / "demo-processes.json")  # what a later start may end
         self.layouts_per_scene = layouts_per_scene
         self.server = self.client = self.sam3 = self.env = self.scene = self.session = self.listener = None
         self.warmed: dict[str, float] | None = None  # the seconds of the start's warm-up of SAM 3 and SmolVLA
+
+    def begin(self, say: Callable[[str], None] = print) -> None:
+        """Before a start: end what an earlier start left, and say what was ended.
+
+        First the stack this kernel started before (the notebook's first cell run again, after its live
+        view was closed with the browser), stopped as ``close`` stops it. Then every process of an earlier
+        start that the registry still names and that still runs as the process it names: the leftovers of a
+        kernel that was killed in the middle of a start, or of another kernel (``Registry.end_leftovers``).
+        A process that has ended, or whose number another program holds now, is left alone."""
+        previous = DemoStack._running
+        DemoStack._running = self
+        if previous is not None and previous is not self:
+            say("ending the demo that this kernel started before:")
+            try:
+                previous.close(say)
+            except RuntimeError as error:
+                say(f"{error}; ending what is left of it by its process numbers")
+        self.registry.end_leftovers(say)
 
     def start(self, say: Callable[[str], None] = print) -> "DemoStack":
         from so101_smolvla_sam3.policy_env import create_policy_environment
@@ -414,8 +449,10 @@ class DemoStack:
         from so101_smolvla_sam3.voice.settings import load_settings
 
         settings = load_settings()
+        self.begin(say)
         began = time.perf_counter()
         self.server = GemmaServer(self.log_dir, settings=settings).start()
+        self.registry.note("Gemma server", self.server.pid)
         self.client = GemmaClient(self.server.base, settings)
         say(f"Gemma 4 server at {self.server.base} after {time.perf_counter() - began:.1f} s; log {self.server.log_path}")
         # The first request of every request slot pays for the instructions being read into the
@@ -423,6 +460,7 @@ class DemoStack:
         say(f"Gemma 4 warmed up, one clip of silence per request slot, {self.client.warm_up():.1f} s")
         began = time.perf_counter()
         self.sam3 = Sam3Outlines()
+        self.registry.note("SAM 3 worker", self.sam3.pid)
         say(f"SAM 3 worker ready after {time.perf_counter() - began:.1f} s")
         began = time.perf_counter()
         checkpoint, policy, pre, post = _load_policy()
@@ -434,6 +472,7 @@ class DemoStack:
             horizon=self.steps_per_pick * len(BIN_CUBE_COLORS) * self.layouts_per_scene,
             task_mode=THREE_CUBE_TASK,
         )
+        self.registry.note("SAPIEN scene", self.env.pid)
         self.scene = PickPlaceScene(
             self.env, policy, pre, post, pictures=self.pictures, sam3=self.sam3,
             steps_per_pick=self.steps_per_pick, give_up_after=self.give_up_after, act=_action, record=False,
@@ -501,15 +540,46 @@ class DemoStack:
             return "No microphone could be opened: type a command into the box."
         return HOW_TO_SPEAK[listener.sound.label]
 
-    def close(self) -> None:
-        for part, close in (
-            (self.listener, lambda p: p.stop()),
-            (self.session, lambda p: p.close()),
-            (self.sam3, lambda p: p.close()),
-            (self.env, lambda p: p.close()),
-            (self.client, lambda p: p.close()),
-            (self.server, lambda p: p.close()),
-        ):
-            if part is not None:
+    def close(self, say: Callable[[str], None] = print) -> None:
+        """Stop every part that runs, one after the other, and say after each whether it stopped.
+
+        Every part is tried, whatever happened to the one before it. A part that was not started,
+        or is stopped already, is said to be "not running". Raises ``RuntimeError`` that names the
+        parts that did not stop, after all were tried; those are kept, so that a second call tries
+        them again."""
+        failed: list[str] = []
+
+        def stop(what: str, part, close, role: str | None = None) -> bool:
+            if part is None:
+                say(f"{what}: not running")
+                return True
+            try:
                 close(part)
-        self.listener = self.session = self.sam3 = self.env = self.client = self.server = None
+            except Exception as error:
+                say(f"{what}: NOT stopped ({error})")
+                failed.append(what)
+                return False
+            if role is not None:
+                self.registry.forget(role)  # nothing of it is left for a later start to end
+            say(f"{what}: stopped")
+            return True
+
+        # The live view belongs to the session; it ends first, so that its last picture says "stopped".
+        stop("live view and the browser's microphone", self.session.view if self.session else None,
+             lambda part: part.close())
+        if stop("microphone listener", self.listener, lambda part: part.stop()):
+            self.listener = None
+        if stop("demo session (the picks, the picture's server)", self.session, lambda part: part.close()):
+            self.session = None
+        if stop("SAM 3 worker", self.sam3, lambda part: part.close(), "SAM 3 worker"):
+            self.sam3 = None
+        if stop("SAPIEN scene", self.env, lambda part: part.close(), "SAPIEN scene"):
+            self.env = None
+        if stop("Gemma client", self.client, lambda part: part.close()):
+            self.client = None
+        if stop("Gemma server", self.server, lambda part: part.close(), "Gemma server"):
+            self.server = None
+        if failed:
+            raise RuntimeError("not stopped: " + ", ".join(failed))
+        if DemoStack._running is self:
+            DemoStack._running = None

@@ -113,6 +113,11 @@ class SapienPolicyEnvironment:
             "robot_appearance": hello.metadata["robot_appearance"],
         }
 
+    @property
+    def pid(self) -> int:
+        """The worker's process number."""
+        return self._process.pid
+
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("SAPIEN environment is closed")

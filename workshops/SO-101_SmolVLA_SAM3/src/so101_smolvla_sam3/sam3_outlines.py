@@ -174,6 +174,11 @@ class Sam3Outlines:
             key: value for key, value in hello.items() if key != "ready"
         } | {"phrase": PHRASE}
 
+    @property
+    def pid(self) -> int:
+        """The worker's process number (the launcher runs the worker in its own process, by ``exec``)."""
+        return self._process.pid
+
     def _reply(self) -> dict:
         try:
             reply = self._replies.recv()

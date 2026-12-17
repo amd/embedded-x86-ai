@@ -1,21 +1,28 @@
 """notebooks/pick_place_demo.ipynb, run the way a person runs it: its kernel, the real Gemma, SAM 3 and SAPIEN.
 
-Every cell runs in a row, as "Run All" runs them, and after them three cells of this test. Section 1 has to
-bring up every part. Section 2 has to open the microphone: this machine has one, so a microphone that does not
-open fails the test. Section 3 shows its stop button and must stop nothing: on 2026-11-23 it stopped
-everything, "Run All" ended the demo a second after the live cell, and the picture stood on its first frame,
-"no microphone". The test's first cell then checks the microphone in the running demo: frames keep reaching
-the session, the picture keeps being drawn on them, the panel says it is listening, no read overflowed, and
-Gemma's server still answers. Its second cell types the session's first command and checks that the warm-up
-of the start worked: the command's first outline and first plan each took less than half of what the
-warm-up's run of that model took. Its third cell presses the stop button, which must leave no server on
-Gemma's default port and no utilization table running. (Until 2026-11-23 the notebook also ran one typed command and
+Every cell runs in a row, as "Run All" runs them. The test's first cell then types the session's first command
+and checks that the warm-up of the start worked (below); the start cell and the live cell run once more, as a
+person runs "Run All" a second time in the same kernel; two more cells of the test follow. The notebook has
+no cell that stops anything (the section "3. Stop the Demo" is gone since 2026-12-17: a last cell that stops
+the demo ended the demo of every person who ran all cells, 2026-11-23 and again 2026-12-17, with "stopped, run
+the live cell again" in the picture), so the demo is running when the test's cells run.
+Section 1 has to bring up every part. Its second run has to end the first demo first, and say what stopped
+(``DemoStack.begin``). Section 2 has to open the microphone: this machine has one, so a microphone that does
+not open fails the test. The warm-up check: the command's first outline and first plan each took less than
+half of what the warm-up's run of that model took (on the first start only: in a kernel that starts the demo
+again, SmolVLA's libraries are warm already). After the second start the test's next cell checks the
+microphone in the running demo: frames keep reaching the session, the picture keeps being drawn on them, the
+panel says it is listening, no read overflowed, and Gemma's server still answers. Its last cell says which
+processes are the demo's. The
+kernel is then shut down by nbconvert, with nothing that stops the demo, and the test awaits the end of
+Gemma's server, the SAM 3 worker and the simulator's worker, each on its own (``process_lifetime``). (Until
+2026-11-23 the notebook also ran one typed command and
 a new layout from cells, its sections 4 and 5; the user had them removed, so a command now goes through the
 live cell's text box or the microphone only. Until 2026-12-01 a section "2. Compute placement" stood between
 the start and the live cell; its table repeated the README's, and the sections after it moved up by one.) Skipped while Gemma, the SAM 3 environment or the SAPIEN twin is
 not set up; anything else that goes wrong fails. Needs a display for the utilization window, a microphone and
 nothing answering on the Gemma port. Jupyter's data and settings go to a temporary directory, as in the
-launcher's tests.
+launcher's tests. The utilization window outlives the kernel on purpose and is not part of this test's end.
 
 That test runs the notebook on the machine itself: on a display, without a browser, and it reads the picture
 from inside the kernel. On 2026-12-16 the notebook failed twice for a person at another computer, while that
@@ -23,8 +30,10 @@ test passed: JupyterLab was started with notebooks/run_notebooks.sh in a termina
 SSH, so its kernel had no display (the start cell raised where it opens the utilization table), and the
 browser reached the machine through JupyterLab's port only (the live view showed "The picture is not being
 served"). The second test runs the notebook that way: the launcher's JupyterLab without a display, the cells
-run over its port as JupyterLab runs them, and the picture, a typed command and "stop everything" asked on
-that port only, at the address the cell's output names for a JupyterLab page.
+run over its port as JupyterLab runs them, and the picture and a typed command asked on that port only, at
+the address the cell's output names for a JupyterLab page. At the end the test kills the kernel (SIGKILL: it
+runs nothing, no ``finally`` and no ``atexit``) and awaits the end of each part of the demo, which only the
+operating system can end then.
 
 The same day the person's spoken command was not heard: the kernel had opened its own machine's microphone.
 The second test therefore also speaks a command the way that person's browser sends its microphone since
@@ -52,6 +61,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import uuid
 from pathlib import Path
@@ -61,7 +71,7 @@ import pytest
 
 import chromium
 import sound_device
-from limits import BROWSER_S, end
+from limits import BROWSER_S, PROCESS_S, end
 from so101_smolvla_sam3.demo import HOW_TO_SPEAK, LISTENING
 from so101_smolvla_sam3.demo_console import FRAME_SHAPE
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ROUTE
@@ -70,13 +80,16 @@ from so101_smolvla_sam3.cube_commands import TEMPLATES
 from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, MICROPHONE_ON
 from so101_smolvla_sam3.models import load_models
 from so101_smolvla_sam3.sapien_config import SAPIEN_PYTHON, SAPIEN_SOURCE
+from so101_smolvla_sam3.utilization_meters import close_meters
 from so101_smolvla_sam3.voice.commands import voice_ready
 from so101_smolvla_sam3.voice.speech import SyntheticVoice
 from spoken_track import Speaker, monologue
 from test_browser_microphone_device import _chromium, _firefox
+from test_demo import STOPPED_LINES
 from test_demo_page_relay import RATE, SAMPLES, SOUND, Kernel, _next_frame, jupyterlab
 from test_demo_view_in_firefox import DRAW, HAD_A_KEY_OR_CLICK, MICROPHONE, STATE
 from test_notebooks_launcher import KERNEL, LAUNCHER, NOTEBOOKS, VENV, WORKSHOP, _environment
+from test_process_lifetime import ended_within, kill_quietly
 from test_voice_notebook import _code_after, _errors, _gemma_answers, _printed
 
 NOTEBOOK = NOTEBOOKS / "pick_place_demo.ipynb"
@@ -131,7 +144,7 @@ print("MICROPHONE " + json.dumps({
     "available": _voice.available, "panel": voice_state(_voice, time.monotonic())[0],
     "draws_awaited": _draws, "frames_drawn": view.frames - _drawn_before,
     "a_later_frame_arrived": _voice.time > _frame_before,
-    "gemma_answers": stack.server.answers(), "stop_pressed": stop.done,
+    "gemma_answers": stack.server.answers(),
     "pages_given_the_picture": [picture[:2] == b"\\xff\\xd8" and len(picture) > 10000 for picture in _pictures],
     "listening_again": stack.listen(), "the_same_listener": stack.listener is _listener,
 }))
@@ -153,12 +166,30 @@ print("WARMUP " + json.dumps({
     "plans_of_the_command": len(_record.plan_seconds),
 }))
 '''
-# The test's third cell: the stop button pressed. A press is the button's request to the demo's
-# page, which this sends as the notebook's output sends it.
-PRESS_STOP = "import urllib.request\nurllib.request.urlopen(stop.url, timeout=300).read()\nprint(stop.said)\n"
+# The test's third cell, and what the other tests ask a kernel at their end: which processes are the demo's
+# (the parts the operating system has to end with the kernel), and which is the kernel itself.
+PARTS = '''
+import json, os
+print("PARTS " + json.dumps({"kernel": os.getpid(), "parts": {
+    "Gemma server": stack.server.pid, "SAM 3 worker": stack.sam3.pid, "SAPIEN scene": stack.env.pid}}))
+'''
 
 
-def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_stops_everything(tmp_path):
+def _parts_of(printed: str) -> dict:
+    return json.loads(printed.split("PARTS ", 1)[1])
+
+
+def _every_part_ends(parts: dict) -> None:
+    """One wait for the end of each part, on its own (``ended_within``: a descriptor that becomes readable
+    when the process ends), bounded by ``PROCESS_S``. A part that did not end is killed, so that it does not
+    outlive the test, and the test fails naming it."""
+    alive = [name for name, pid in parts.items() if not ended_within(pid, PROCESS_S)]
+    for name in alive:
+        kill_quietly(parts[name])
+    assert not alive, f"still running {PROCESS_S:g} s after the kernel ended: {alive}"
+
+
+def test_run_all_leaves_the_demo_running_a_second_run_ends_the_first_demo_and_the_kernels_end_ends_the_second(tmp_path):
     assert os.environ.get("DISPLAY"), "the utilization window needs a display"
     assert not _gemma_answers(), "something already answers on the Gemma port; stop it before this test"
     env = _environment(tmp_path)
@@ -170,14 +201,27 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
     env.pop("PYTEST_CURRENT_TEST", None)
     subprocess.run([str(LAUNCHER), "--kernel-only"], env=env, check=True, timeout=120)
 
+    # After the notebook's cells: its start cell and its live cell once more (a person who runs all cells a
+    # second time in the same kernel), then the test's three cells. The notebook has no cell that stops the demo.
     notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
     template = next(c for c in notebook["cells"] if c["cell_type"] == "code")
-    for source in (MICROPHONE_CHECK, FIRST_COMMAND, PRESS_STOP):
+    assert "".join(template["source"]).count("DemoStack(") == 1  # the template is the start cell
+    first_run = len(notebook["cells"])
+    def test_cell(source: str) -> dict:
         cell = copy.deepcopy(template)
-        cell.update(source=source, metadata={}, outputs=[], execution_count=None)
+        cell["source"] = source
+        return cell
+
+    again = [copy.deepcopy(template), copy.deepcopy(_code_after(notebook["cells"], "## 2."))]
+    # The first command comes before the second start: the warm-up it checks is the cold process's. In a kernel
+    # that starts the demo a second time SmolVLA's libraries are warm already (the second start's own warm-up
+    # plan took 0.16 s, the first command's plan 0.19 s, 2026-12-17), so there it shows nothing.
+    ordered = [test_cell(FIRST_COMMAND), *again, test_cell(MICROPHONE_CHECK), test_cell(PARTS)]
+    for cell in ordered:
+        cell.update(metadata={}, outputs=[], execution_count=None)
         if "id" in cell:
             cell["id"] = uuid.uuid4().hex[:8]
-        notebook["cells"].append(cell)
+    notebook["cells"] += ordered
 
     out = tmp_path / "executed.ipynb"
     ran = subprocess.run(
@@ -187,13 +231,24 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
         env=env, cwd=NOTEBOOKS, input=json.dumps(notebook), capture_output=True, text=True,
         timeout=RUN_LIMIT_S + 60,
     )
-    assert ran.returncode == 0, ran.stdout + ran.stderr
+    executed = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else {"cells": []}
+    parts = _parts_of(_printed(executed["cells"][-1])) if executed["cells"] and "PARTS " in _printed(executed["cells"][-1]) else None
+    try:
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+        cells = executed["cells"]
+        for cell in cells:
+            if cell["cell_type"] == "code":
+                assert not _errors(cell), "".join(cell["source"])
+    finally:
+        if parts is not None:
+            # Nothing in the notebook stopped the demo: the kernel's end (nbconvert shuts it down after the last
+            # cell) is what ends Gemma's server, the SAM 3 worker and the simulator's worker.
+            _every_part_ends(parts["parts"])
+        # The utilization window outlives its kernel on purpose. This test opened it on the display, so the
+        # test closes it (a person closes it with its own button).
+        window_was_open = close_meters()
+    assert window_was_open is True, "the notebook's start did not leave a utilization window"
     assert not _gemma_answers(), "the notebook left its Gemma server running"
-    executed = json.loads(out.read_text(encoding="utf-8"))
-    cells = executed["cells"]
-    for cell in cells:
-        if cell["cell_type"] == "code":
-            assert not _errors(cell), "".join(cell["source"])
 
     start_cell = _code_after(cells, "## 1.")
     started = _printed(start_cell)
@@ -227,11 +282,21 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
         "application/vnd.jupyter.widget-view+json" in output.get("data", {})
         for cell in cells for output in cell.get("outputs", [])
     )
-    # Section 3 run in the row of all cells: its button is shown, nothing is stopped.
-    shown = _printed(_code_after(cells, "## 3."))
-    assert "the demo keeps running" in shown and "stopped" not in shown, shown
-
-    checked, commanded, pressed = (_printed(cell) for cell in cells[-3:])
+    # The second run of the start cell ended the first demo and said what stopped, before anything started.
+    # The lines of the worker programs, which the first demo's SAM 3 worker writes into the cell while it
+    # ends, stand between them: so the lines are asserted in their order, not as the first lines.
+    second_start = _printed(cells[first_run + 1]).splitlines()
+    assert not any("left over" in line or "NOT ended" in line or "NOT stopped" in line for line in second_start), second_start
+    new_demo = next((line for line in second_start if "Gemma 4 server at" in line), None)
+    said = ["ending the demo that this kernel started before:", *STOPPED_LINES, new_demo]
+    assert all(line in second_start for line in said), (said, second_start)
+    at = [second_start.index(line) for line in said]
+    assert at == sorted(at), f"the earlier demo is stopped before the new one starts: {said} at {at}"
+    for part in ("SAM 3 worker ready", "SAPIEN scene, layout seed 0", "SmolVLA with one plan"):
+        assert any(part in line for line in second_start), (part, second_start)
+    # No second microphone and no second window: the live cell run again shows the new demo.
+    assert HOW_TO_SPEAK[""] in _printed(cells[first_run + 2])
+    commanded, checked = _printed(cells[first_run]), _printed(cells[first_run + 3])
     print(checked.strip())
     print(commanded.strip())
     # The warm-up worked: the slow first run of SAM 3 and of SmolVLA was the start's, not the first
@@ -250,12 +315,13 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
     assert microphone["draws_awaited"] == 10 and microphone["frames_drawn"] >= 10, microphone
     assert microphone["panel"] in ("listening", "hearing you", "asking Gemma..."), microphone
     assert microphone["overflows"] == 0, microphone
-    assert microphone["gemma_answers"] and not microphone["stop_pressed"], microphone
+    assert microphone["gemma_answers"], microphone
     # The picture reaches a page that connects, and a second one (a page that draws the output later).
     assert microphone["pages_given_the_picture"] == [True, True], microphone
     # The live cell run again opens no second microphone.
     assert microphone["listening_again"] is True and microphone["the_same_listener"] is True, microphone
-    assert "table closed" in pressed and "Gemma, SAM 3 and the scene stopped." in pressed, pressed
+    # Three processes of their own, none of them the kernel: what the kernel's end has to end.
+    assert len(set(parts["parts"].values())) == 3 and parts["kernel"] not in parts["parts"].values(), parts
 
 
 # What the second test asks the kernel after the typed command: the session's own event that it is idle
@@ -319,9 +385,6 @@ def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view
                 picture = _next_frame(stream)
             assert picture[:2] == b"\xff\xd8" and len(picture) > 10000, len(picture)
 
-            shown = kernel.run(source("## 3."))
-            assert shown["error"] is None and "the demo keeps running" in shown["printed"], shown
-
             # A command typed into the text box, as the output sends it.
             with server.get(page + "/do?action=command&text=" + quote("put the red cube in the bin") + "&n=1") as answer:
                 assert answer.read() == PIXEL
@@ -353,11 +416,15 @@ def test_from_another_computer_the_cells_run_without_a_display_and_the_live_view
             assert LISTENING["browser"] in spoken["notes"], spoken
             print(ended["printed"].strip(), f"({speaker.frames} frames of 20 ms sent)")
 
-            # "stop everything", as the stop cell's button sends it: the answer comes when all is stopped.
-            with server.get(page + "/do?action=stop_everything&n=2", timeout=300) as answer:
-                assert answer.read() == PIXEL
-            said = kernel.run("print(stop.said)")["printed"]
-            assert "Gemma, SAM 3 and the scene stopped." in said, said
+            # The kernel is killed (SIGKILL: no ``finally``, no ``atexit``), as a closed editor window or a
+            # restart that has run out of patience kills it. Only the operating system can end the demo's parts
+            # then: the Gemma server by its parent-death signal, the SAM 3 worker and the simulator's worker
+            # by the end of the stream from their starter.
+            asked = kernel.run(PARTS)
+            assert asked["error"] is None, asked["error"]
+            ids = _parts_of(asked["printed"])
+            os.kill(ids["kernel"], signal.SIGKILL)
+            _every_part_ends(ids["parts"])
             assert not _gemma_answers(), "the notebook left its Gemma server running"
         finally:
             # Whatever failed above: the kernel ends, and with it what it started.
@@ -406,15 +473,16 @@ print("HEARD " + json.dumps({
 def running_demo(tmp_path_factory):
     """The notebook run as in the second test, in the launcher's JupyterLab without a display, and left
     running for the tests that speak into a browser: the server, the kernel, the live cell's output and
-    the address of the demo's page on JupyterLab's port. At the end "stop everything", as its button
-    sends it."""
+    the address of the demo's page on JupyterLab's port. At the end the server shuts the kernel down, and the
+    demo's parts have to end with it: nothing in the notebook stops them."""
     assert not _gemma_answers(), "something already answers on the Gemma port; stop it before this test"
     cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    ids = None
     with jupyterlab(tmp_path_factory.mktemp("jupyter"), without=("DISPLAY", "WAYLAND_DISPLAY", "PYTEST_CURRENT_TEST")) as server:
         kernel = Kernel(server, notebook=NOTEBOOK.name, timeout_s=RUN_LIMIT_S)
         try:
             ran = {}
-            for heading in ("## 1.", "## 2.", "## 3."):
+            for heading in ("## 1.", "## 2."):
                 ran[heading] = kernel.run("".join(_code_after(cells, heading)["source"]))
                 assert ran[heading]["error"] is None, ran[heading]["error"]
             live = ran["## 2."]
@@ -423,12 +491,15 @@ def running_demo(tmp_path_factory):
             assert relayed, live["html"]
             page = f"{server.base}/{relayed.group(1)}"
             yield server, kernel, live["html"], page
-            with server.get(page + "/do?action=stop_everything&n=1", timeout=300) as answer:
-                assert answer.read() == PIXEL
-            assert not _gemma_answers(), "the notebook left its Gemma server running"
+            asked = kernel.run(PARTS)
+            assert asked["error"] is None, asked["error"]
+            ids = _parts_of(asked["printed"])
         finally:
             # Whatever failed above: the kernel ends, and with it what it started.
             kernel.close()
+            if ids is not None:
+                _every_part_ends(ids["parts"])
+                assert not _gemma_answers(), "the notebook left its Gemma server running"
 
 
 # The sentence the third test speaks into a browser's microphone, for each of the three cubes: the one a

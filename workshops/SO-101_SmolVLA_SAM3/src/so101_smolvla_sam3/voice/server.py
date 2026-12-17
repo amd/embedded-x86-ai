@@ -24,6 +24,7 @@ from pathlib import Path
 
 import requests
 
+from so101_smolvla_sam3.process_lifetime import TERM_WAIT_S, ends_with_its_starter
 from so101_smolvla_sam3.voice.settings import Settings, SetupFailure, flm_binary, gemma_file, load_settings
 
 
@@ -144,6 +145,13 @@ class GemmaServer:
         return server_answers(self.host, self.port, path=self.runtime.health_path)
 
     @property
+    def pid(self) -> int:
+        """The server's process number (``setpriv`` runs the server in its own process)."""
+        if self._process is None:
+            raise RuntimeError("the server was not started")
+        return self._process.pid
+
+    @property
     def recorded_settings(self) -> dict:
         """What a result's provenance records: the backend, the port, the temperature, and the backend's own."""
         return {
@@ -195,8 +203,10 @@ class GemmaServer:
         name = self.runtime.name
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log = open(self.log_path, "w", encoding="utf-8")
+        # Through setpriv: the operating system ends the server with the thread that starts it, also
+        # when that process is killed and runs nothing (process_lifetime).
         self._process = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+            ends_with_its_starter(command), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
         )
         ready = threading.Event()
         process, log, ready_line = self._process, self._log, self.runtime.ready_line
@@ -243,7 +253,7 @@ class GemmaServer:
         if self._process is not None and self._process.poll() is None:
             self._process.terminate()
             try:
-                self._process.wait(timeout=5)
+                self._process.wait(timeout=TERM_WAIT_S)
             except subprocess.TimeoutExpired:
                 self._process.kill()
                 self._process.wait()

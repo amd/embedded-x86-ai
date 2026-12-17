@@ -196,7 +196,7 @@ video live, with a voice meter, the transcript of what Gemma heard and called,
 the command's progress and the gripper's jaw opening, beside the utilization
 and power window. A kernel without a display, as with the editor connected
 to the machine over SSH, has no such window: the demo says so and runs
-without it. Under the text box and the buttons the live view prints
+without it. Under the text box and the button the live view prints
 three example commands, one per cube (`EXAMPLE_COMMANDS` in
 `src/so101_smolvla_sam3/demo_view.py`). The pick-and-place loop is the one the test runs
 (`src/so101_smolvla_sam3/pick_place.py`); the notebook, the batch runner and the
@@ -204,7 +204,7 @@ tests share it. `notebooks/run_notebooks.sh` runs `make setup` and opens
 JupyterLab; `tests/test_demo_notebook.py` runs the notebook against the real
 Gemma, SAM 3 and SAPIEN.
 
-The live cell shows the picture, the text box and the buttons in one of two
+The live cell shows the picture, the text box and a "new layout" button in one of two
 ways: in JupyterLab as an ordinary output that asks a server inside the
 kernel, and in a kernel that VS Code or Cursor started as notebook widgets
 (the paragraph after the next one).
@@ -218,7 +218,7 @@ a frame when what follows it has arrived: Firefox at that line, Chromium,
 the engine of Chrome and of the notebook page of VS Code and Cursor, at that
 head; until 2026-12-16 both came with the next frame, every picture showed
 one frame late, and the last one, the one that says "stopped", never
-showed), and takes the typed command and the buttons; the cell shows an ordinary output that points
+showed), and takes the typed command and the button; the cell shows an ordinary output that points
 at it. Running
 the live cell a second time is safe, in JupyterLab and in the editor: it
 shows the same picture again and opens no second microphone.
@@ -234,10 +234,11 @@ for a signed-in user only). A browser on another computer therefore needs the
 one port it already shows JupyterLab through.
 
 In a kernel that VS Code or Cursor started, the live cell shows the same
-picture, text box, buttons and line of example commands as notebook widgets
+picture, text box, button and line of example commands as notebook widgets
 (`DemoView.widgets` in `src/so101_smolvla_sam3/demo_view.py`: an `Image`, a
-`Text` and two `Button` of `ipywidgets`), and the stop cell shows a widget
-button. The editor's Jupyter extension carries widgets between the kernel and
+`Text` and a `Button` of `ipywidgets`). Nothing stops the demo in either kind of
+kernel: it ends with its kernel (see below). The editor's Jupyter
+extension carries widgets between the kernel and
 the notebook page over the kernel's own connection. They open no port, so
 they are the same with the editor's window on the kernel's machine and on
 another computer. The kernel's server is not asked there, because the
@@ -258,9 +259,9 @@ to know that VS Code started a kernel. Four things differ there from
 JupyterLab:
 
 - After the notebook was moved into another editor window, the picture, the
-  text box and the buttons are gone in it while the demo runs on (the
+  text box and the button are gone in it while the demo runs on (the
   extension loads widgets from the notebook, never from a running
-  kernel): run the live cell and the stop cell again.
+  kernel): run the live cell again.
 - A command typed, or a button pressed, while another cell runs is taken
   when that cell has ended. The picture goes on meanwhile.
 - The text box sends its text at Enter, and also when the box is left with
@@ -274,7 +275,7 @@ Not measured: that VS Code or Cursor draws these widgets.
 editor runs in it.
 
 Whose microphone the demo listens to is decided once, when the live cell
-calls `stack.listen()`, and holds until the stop (`DemoStack.listen` in
+calls `stack.listen()`, and holds until the demo ends (`DemoStack.listen` in
 `src/so101_smolvla_sam3/demo.py`). In a kernel of the JupyterLab that
 `notebooks/run_notebooks.sh` starts it is the microphone of the browser that
 shows the live view (`BrowserMicrophone` in
@@ -331,7 +332,7 @@ microphone on, run this cell again.". The voice meter's line reads
 "microphone off: see under the picture" until sound arrives, and then ends
 in "(browser)". The microphone is turned off with the browser's own control
 for it (the microphone symbol in the address bar), after which the browser
-ends the page's microphone and the line says so, or with "stop". One output
+ends the page's microphone and the line says so. One output
 holds the microphone of a window, the one drawn last: when the live cell is
 run again, the earlier output's start or sending ends there and leaves
 nothing behind that would send. One browser sends at a time: when a second
@@ -375,6 +376,38 @@ sentence names ended in the bin: 6 scenarios, 6 passed, 0 failed, one
 sample of each. Not measured: a person's voice at a real
 microphone, and a browser on another computer. The notebook says in section
 2 and in a line its live cell prints that the microphone starts by itself.
+
+The notebook has no stop button and no stop cell: the demo ends when its
+kernel ends, whether the kernel is restarted, shut down or killed, or the
+JupyterLab that holds it is stopped. "Run All" therefore leaves the demo
+running. (Until 2026-12-17 the notebook's last cell stopped the demo when it
+was run; "Run All" ran it last, so it ended the demo it had just started and
+the live view read "stopped". Before that the cell showed a "stop everything"
+button, which in an editor's kernel stayed on "stopping everything" and said
+nothing, and the live view had a "stop" button of its own.)
+
+What ends each part is the operating system, not code in the kernel: a killed
+kernel runs nothing, no `finally` and no `atexit`
+(`src/so101_smolvla_sam3/process_lifetime.py`). Gemma's server is started
+through `setpriv --pdeathsig TERM`, which makes the operating system send it
+SIGTERM when the thread that started it ends. The SAM 3 worker and the
+simulator's worker end when the stream they read from the kernel ends. Closing
+a notebook or a browser tab may leave the kernel, and with it the demo,
+running.
+
+What an earlier start left is ended by the next start (`DemoStack.begin`,
+called by the first cell). First the demo this kernel started before, as
+`DemoStack.close` ends it: the live view with the browser's microphone, the
+listener, the session, the SAM 3 worker, the scene, Gemma's client and Gemma's
+server, with a line for each ("stopped", or "not running" for a part that was
+not started or is stopped already); a part that does not stop is named, and
+the others are stopped all the same. Then every process that the file
+`demo-processes.json` in the log folder (`notebooks/logs/`) names and that still runs as the very process it
+names, each said as "left over from an earlier start": the file holds each
+part's process number and the time that process started, so a number that the
+system has given to another program since is left alone. The utilization table
+is a program of its own that outlives kernels, on purpose; it is closed with
+its own "×".
 
 One thing the demo does and the batch runner does not: a command whose 400
 steps end while the cube is still in the gripper goes on until the
@@ -718,8 +751,16 @@ twice for a person at another computer while its one test passed
 ([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-two-errors-put-back)).
 `tests/test_demo_notebook.py` runs it once on the machine itself, on a
 display, and once the way it failed: in the launcher's JupyterLab without a
-display, with the picture, a typed command and "stop everything" asked on
-JupyterLab's port only. Since 2026-12-16 that second run also speaks a
+display, with the picture and a typed command asked on
+JupyterLab's port only. The first run runs all the cells and then its start
+cell and live cell a second time, as "Run All" run twice in one kernel (the
+second start has to end the first demo and say what stopped, and the demo is
+running when the cells end), and nbconvert then shuts the kernel down; the
+second run ends by killing the kernel with SIGKILL. In both, Gemma's server,
+the SAM 3 worker and the simulator's worker have to end, each awaited on its
+own, and no Gemma server may answer on its port
+(`tests/test_process_lifetime.py` has the same with no model, and the tests of
+the registry of leftovers). Since 2026-12-16 that second run also speaks a
 command the way the live view's output sends a browser's microphone: the
 recorded voice says "put the green cube in the bin" in frames of 20 ms on a
 WebSocket to JupyterLab's port, the real Gemma has to hear it, and the green
@@ -749,8 +790,8 @@ Since 2026-12-16 three test files have a browser in them
 `tests/test_demo_view_in_firefox.py` draws the live view's output in the page
 of the launcher's JupyterLab, in Firefox without a window (driven through
 geckodriver; skipped where either is not installed), and uses it as a person
-does: the picture has to load from JupyterLab's port, a typed command, "new
-layout" and "stop" have to reach the demo, and the output, with nothing
+does: the picture has to load from JupyterLab's port, a typed command and "new
+layout" have to reach the demo, and the output, with nothing
 pressed, has to send Firefox's stand-in microphone, a tone of 1000 Hz,
 which has to arrive as that tone in the listener's frames. Its first runs
 found two defects that no other test had seen: the microphone's script named
@@ -761,7 +802,7 @@ without a window (driven through its DevTools protocol; skipped where no
 Chromium is found: none is installed by `make setup`, and on the machine of
 the ledger it is the Chrome that the Node package puppeteer keeps in its
 cache). It reads the picture's pixels from the page: after each frame the
-demo shows, and after "stop", the picture on the page has to be that frame.
+demo shows, and after the view is closed (as `DemoStack.close` does), the picture on the page has to be that frame.
 Chromium, too, never drew the last frame, and drew every other one frame
 late. The output has to send Chromium's stand-in microphone as well, with
 nothing pressed. Both browsers keep their own autoplay policy, and the page
@@ -796,14 +837,16 @@ Since 2026-12-17 `tests/test_demo_view_in_an_editors_kernel.py` has the live
 view in a kernel that VS Code or Cursor started
 ([the ledger](TESTING_LEDGER.md#t-2026-12-17-the-live-view-in-an-editors-kernel)).
 It starts a kernel of its own with `VSCODE_CWD` in its environment, runs the
-live cell and the stop cell on a stand-in session, and reads the messages the
+live cell on a stand-in session, and reads the messages the
 kernel sends to a notebook page: the cell has to show widgets and no output
 that names the kernel's server; the image widget has to hold the demo's
-picture, and after "stop" the one that says "stopped"; a text entered in the
+picture, and after `DemoStack.close` the one that says "stopped"; a text entered in the
 box, as the page sends it, has to be taken as a command and the box emptied;
-"new layout", "stop" and "stop everything" have to act, the last one once.
+"new layout" has to act; and `DemoStack.close`, which the next start calls on
+the demo before it, has to print a line for every part, show nothing to press,
+and find nothing running when it is called again.
 Five more cases set an environment in the test's own process, show the live
-view and the stop control there, and read which of the two ways each is shown:
+view there, and read which of the two ways each is shown:
 widgets with `VSCODE_CWD` and with `VSCODE_PID`, the HTML output with
 `VSCODE_IPC_HOOK_CLI` and neither of the two (a shell in the editor's
 terminal), with none of the three, and with `VSCODE_CWD` in a kernel of the notebooks' server.

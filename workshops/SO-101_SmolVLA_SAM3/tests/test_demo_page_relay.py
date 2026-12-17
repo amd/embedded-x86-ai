@@ -41,7 +41,7 @@ from limits import EVENT_S, PROCESS_S, SPOKEN_S, Deadline, end, ended_after
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ENV, RELAY_ROUTE, DemoPage
 from so101_smolvla_sam3.demo_view import (
     _PIXEL, MICROPHONE_AGAIN, MICROPHONE_ASKS, MICROPHONE_CONNECTS, MICROPHONE_ON, MICROPHONE_WAITS, NO_PICTURE,
-    DemoView, StopControl,
+    DemoView,
 )
 from so101_smolvla_sam3.notebook_server import LISTENING, NO_LONGER_READ, NO_PAGE
 from so101_smolvla_sam3.demo import LISTENING as SAYS_LISTENING
@@ -374,7 +374,7 @@ def test_without_a_relay_the_page_has_none_and_the_output_names_the_pages_own_ad
     view = DemoView(session)
     try:
         assert view.page.relayed is None
-        shown = view.html() + StopControl(view, lambda: [])._asks
+        shown = view.html()
         assert f'<img src="{view.page.base}/picture"' in shown
         assert "jupyter-config-data" not in shown and RELAY_ROUTE not in shown and "onload" not in shown
         # Nor anything of the browser's microphone: without a relay nothing could carry its sound.
@@ -404,20 +404,21 @@ def test_with_a_relay_the_outputs_script_chooses_the_servers_address_in_jupyterl
         assert script.startswith("function(){this.onload=null;if(document.getElementById('jupyter-config-data'))(async function(says){")
         assert script.endswith("})(this.parentElement.querySelector('[data-so101=microphone]'))}")
         assert f'alt="{NO_PICTURE}"' in shown
-        # The text box and the two buttons, and the stop cell's button, ask the chosen address.
+        # The text box and the button ask the chosen address. There is no stop button: the demo ends
+        # with its kernel.
         assert f"new Image().src={chosen}+'/do?action=command&text='+encodeURIComponent(this.value)" in shown
-        for action in ("new_layout", "stop"):
-            assert f"onclick=\"new Image().src={chosen}+'/do?action={action}&n='+Date.now()\"" in shown
-        assert StopControl(view, lambda: [])._asks == f"new Image().src={chosen}+'/do?action=stop_everything&n='+Date.now()"
+        assert f"onclick=\"new Image().src={chosen}+'/do?action=new_layout&n='+Date.now()\"" in shown
+        assert "action=stop" not in shown
         # No address stands in the output outside the script's choice: nothing asks 127.0.0.1 unchosen.
-        assert shown.count(page.base) == shown.count(chosen) == 4
+        # (Three asks: the picture, the text box, the button.)
+        assert shown.count(page.base) == shown.count(chosen) == 3
         # The script is inside attributes in double quotes.
         assert '"' not in chosen
         # The microphone's line: empty, with what the start asks the server for, the sound's address
         # on the relay with the listener's sample rate and samples per frame. No button stands for it.
         line = (f'<span data-so101="microphone" data-page="{page.relayed}" '
                 f'data-sound="/sound?rate={RATE}&amp;samples={SAMPLES}" style="opacity:0.8"></span>')
-        assert shown.count(line) == 1 and shown.count('data-so101="') == 1 and shown.count("<button") == 2
+        assert shown.count(line) == 1 and shown.count('data-so101="') == 1 and shown.count("<button") == 1
         assert "onclick" not in script and "display:none" not in shown
         # What the first frame runs: the capture at the listener's rate, cut into its frames, on a WebSocket.
         for piece in ("navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,"
@@ -601,7 +602,8 @@ def test_a_page_whose_demo_does_not_listen_refuses_a_browsers_sound(server, page
 
 def test_the_view_hands_a_browsers_sound_to_whoever_listens_for_its_session_and_ends_it_when_it_closes(monkeypatch, server):
     """The page of a view, as the live cell makes it: a browser's sound goes to the session's listener
-    (``DemoSession.hear_browser``, set by ``DemoStack.listen``), and "stop" ends it."""
+    (``DemoSession.hear_browser``, set by ``DemoStack.listen``), and the view's close, which
+    ``DemoStack.close`` makes first, ends it."""
     monkeypatch.setenv(RELAY_ENV, RELAY_ROUTE)
     _, _, session = _session()
     view = DemoView(session).show()
@@ -618,7 +620,7 @@ def test_the_view_hands_a_browsers_sound_to_whoever_listens_for_its_session_and_
             browser.send_binary(_frame(7))
             sound = heard.next()
             assert _read(sound)[0] == _frame(7)
-            view.close()  # the "stop" button
+            view.close()  # as ``DemoStack.close`` does first
             assert _closed_with(browser) == (1000, NO_LONGER_READ) and sound.ended
         finally:
             browser.close()

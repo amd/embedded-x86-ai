@@ -20,8 +20,8 @@ What widgets cost there. An editor's notebook page knows only the widgets that w
 page existed: the Jupyter extension of VS Code and Cursor never loads widgets from a running kernel
 (its widget manager, ``microsoft/vscode-jupyter-ipywidgets`` ``src/manager.ts``: "Hardcoded to only
 support loading widgets from the notebook"). Moving the notebook into another window builds a new
-page, where the picture, the text box and the buttons are gone while the demo runs on, until the live
-cell and the stop cell are run again. That is why this server was written on 2026-12-01; an ordinary
+page, where the picture, the text box and the button are gone while the demo runs on, until the live
+cell is run again. That is why this server was written on 2026-12-01; an ordinary
 output is kept in the notebook document and drawn again in the new page.
 
 What an ordinary output may do in the editor's page is set by that page's security policy (read from

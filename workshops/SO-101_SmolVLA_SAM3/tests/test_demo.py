@@ -434,7 +434,7 @@ def test_the_picture_reaches_every_page_that_connects_also_one_that_connects_lat
         urllib.request.urlopen(view.page.base + "/picture", timeout=10)
 
 
-def test_the_text_box_and_the_buttons_act_through_the_page_and_a_wrong_address_does_nothing():
+def test_the_text_box_and_the_button_act_through_the_page_and_a_wrong_address_does_nothing():
     from so101_smolvla_sam3.demo_page import PIXEL
     from so101_smolvla_sam3.demo_view import DemoView
 
@@ -446,8 +446,9 @@ def test_the_text_box_and_the_buttons_act_through_the_page_and_a_wrong_address_d
         # and uses no notebook widget (tests/test_demo_view_in_an_editors_kernel.py has the editor's kernel).
         page = view.html()
         assert f'<img src="{view.page.base}/picture"' in page and "widget" not in page
-        assert all(view.page.url(action) in page for action in ("new_layout", "stop"))
+        assert view.page.url("new_layout") in page
         assert f"{view.page.base}/do?action=command&text=" in page
+        assert "action=stop" not in page and "<button" in page and page.count("<button") == 1  # no stop button
 
         assert _ask(view.page, "command", "put the green cube in the bin") == PIXEL
         assert session.wait_idle(10)
@@ -458,14 +459,13 @@ def test_the_text_box_and_the_buttons_act_through_the_page_and_a_wrong_address_d
         # Without the page's token, or with an action it does not know: 404, and nothing is asked of Gemma.
         port = view.page.base.split(":")[2].split("/")[0]
         for url in (f"http://127.0.0.1:{port}/not-the-token/do?action=command&text=grab%20the%20blue%20one",
-                    view.page.url("something else"), view.page.base + "/elsewhere"):
+                    view.page.url("something else"), view.page.base + "/elsewhere",
+                    view.page.url("stop"), view.page.url("stop_everything")):  # the actions that were buttons
             with pytest.raises(urllib.error.HTTPError) as refused:
                 urllib.request.urlopen(url.replace(" ", "%20"), timeout=10)
             assert refused.value.code == 404
         assert gemma.asked == ["put the green cube in the bin"]
-
-        _ask(view.page, "stop")  # the view's own stop: the picture ends, the session lives on
-        assert not view._thread.is_alive() and session.idle.is_set()
+        assert view._thread.is_alive()  # nothing the page can be asked ends the view
     finally:
         view.close()
         session.close()
@@ -487,7 +487,7 @@ def test_the_view_prints_example_commands_under_its_controls_and_each_is_a_sente
     view = DemoView(session)
     try:
         page = view.html()
-        last_control = page.index(">stop</button>")
+        last_control = page.index(">new layout</button>")
         assert page.index("<img ") < page.index("<input ") < last_control
         for sentence in EXAMPLE_COMMANDS:
             assert page.index(f"&ldquo;{sentence}&rdquo;") > last_control
@@ -556,25 +556,95 @@ def test_listening_asked_for_again_opens_no_second_microphone(monkeypatch, first
         session.close()
 
 
-def test_the_stop_control_stops_nothing_when_shown_and_once_when_pressed():
-    from so101_smolvla_sam3.demo_view import DemoView, StopControl
+STOPPED_LINES = [
+    "live view and the browser's microphone: stopped",
+    "microphone listener: stopped",
+    "demo session (the picks, the picture's server): stopped",
+    "SAM 3 worker: stopped",
+    "SAPIEN scene: stopped",
+    "Gemma client: stopped",
+    "Gemma server: stopped",
+]
 
-    stops = []
 
-    def stop():
-        stops.append(1)
-        return ["table closed", "Gemma, SAM 3 and the scene stopped."]
+def _stack_of(session, ended, broken=()):
+    """A stack whose Gemma, SAM 3, scene and listener are stand-ins that record their end in ``ended``;
+    the ones named in ``broken`` raise when they are stopped. The session is the real one."""
+    from so101_smolvla_sam3.demo import DemoStack
+
+    class Part:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def end(self) -> None:
+            if self.name in broken:
+                raise RuntimeError(f"{self.name} refuses")
+            ended.append(self.name)
+
+        close = stop = end
+
+    stack = DemoStack()
+    stack.session = session
+    stack.listener, stack.sam3, stack.env, stack.client, stack.server = (
+        Part(name) for name in ("listener", "sam3", "env", "client", "server")
+    )
+    return stack
+
+
+def test_closing_the_stack_stops_every_part_says_so_for_each_and_a_second_close_finds_nothing_running():
+    """What ``DemoStack.close`` says, and what a new start prints for the demo before it: one line per part,
+    in the order they stop."""
+    from so101_smolvla_sam3.demo_view import DemoView
 
     _, _, session = _session()
-    view = DemoView(session, fps=50.0)
+    ended, said = [], []
+    stack = _stack_of(session, ended)
+    view = DemoView(session, fps=50.0).show()
+    stack.close(said.append)
+    assert said == STOPPED_LINES
+    assert ended == ["listener", "sam3", "env", "client", "server"]
+    assert view._closing.is_set() and not view._thread.is_alive() and not session._worker.is_alive()
+    with pytest.raises(urllib.error.URLError):  # the session's page is closed with it
+        urllib.request.urlopen(view.page.base + "/picture", timeout=10)
+    assert stack.session is stack.listener is stack.sam3 is stack.env is stack.client is stack.server is None
+    # Run again, as the cell can be: nothing runs, nothing fails, and every line says so.
+    said.clear()
+    stack.close(said.append)
+    assert said == [line.rsplit(":", 1)[0] + ": not running" for line in STOPPED_LINES]
+    assert ended == ["listener", "sam3", "env", "client", "server"]
+
+
+def test_a_part_that_does_not_stop_is_named_the_others_are_stopped_all_the_same_and_a_second_close_tries_it_again():
+    _, _, session = _session()
+    ended, said = [], []
+    broken = {"sam3"}
+    stack = _stack_of(session, ended, broken)
+    with pytest.raises(RuntimeError, match="^not stopped: SAM 3 worker$"):
+        stack.close(said.append)
+    expected = list(STOPPED_LINES)
+    expected[0] = "live view and the browser's microphone: not running"  # no view was shown
+    expected[3] = "SAM 3 worker: NOT stopped (sam3 refuses)"
+    assert said == expected
+    assert ended == ["listener", "env", "client", "server"]  # everything after the failure was tried
+    assert stack.sam3 is not None and stack.env is stack.client is stack.server is stack.listener is stack.session is None
+    broken.clear()  # whatever held it is over
+    said.clear()
+    stack.close(said.append)
+    assert [line for line in said if "SAM 3" in line] == ["SAM 3 worker: stopped"]
+    assert ended[-1] == "sam3" and stack.sam3 is None
+
+
+def test_a_session_whose_worker_does_not_end_says_so_and_ends_when_asked_again():
+    """A pick or a Gemma request that outlasts the close: the session is not ended, and the close says it."""
+    _, gemma, session = _session()
     try:
-        control = StopControl(view, stop).show()
-        assert stops == [] and not control.done and control.said == ""
-        assert control.url == view.page.url("stop_everything")
-        _ask(view.page, "stop_everything")  # the button pressed: its request to the page
-        assert stops == [1] and control.done
-        assert control.said == "table closed\nGemma, SAM 3 and the scene stopped."
-        _ask(view.page, "stop_everything")  # a second press does nothing
-        assert stops == [1]
+        gemma.hold.clear()  # the worker is held inside a typed request
+        session.submit("put the green cube in the bin")
+        assert gemma.entered.wait(10)
+        with pytest.raises(RuntimeError, match="still running 0.2 s after the close"):
+            session.close(timeout_s=0.2)
+        assert session._worker.is_alive()
     finally:
+        gemma.hold.set()
         session.close()
+    assert not session._worker.is_alive()

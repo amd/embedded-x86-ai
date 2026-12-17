@@ -1,4 +1,4 @@
-"""The demo in a notebook: one picture, a text box, two buttons, one render thread.
+"""The demo in a notebook: one picture, a text box, a button, one render thread.
 
 The render thread blocks on the session's ``changed`` event, draws the picture
 once and hands it to the session's page (``demo_page.DemoPage``); it never draws
@@ -11,11 +11,11 @@ received`` and ``transcript received``) end that pause through the session's
 after it happens. A one-shot timer redraws once after the voice meter's silence
 time, so "no microphone signal" appears even when nothing else changes.
 
-What the cell shows is the picture, a text box, two buttons and under them a
-line of example commands (``EXAMPLE_COMMANDS``), in one of two ways.
+What the cell shows is the picture, a text box, a "new layout" button and under
+them a line of example commands (``EXAMPLE_COMMANDS``), in one of two ways.
 
 In JupyterLab it is an ordinary HTML output (``DemoView.html``): an image whose
-address is the page's stream, and a text box and two buttons that ask the page
+address is the page's stream, and a text box and a button that ask the page
 for an action. In a JupyterLab page of the notebooks' server the output asks
 that server, which relays the page (``_address``), so the view also works in a
 browser on another computer. There the output also sends the browser's own
@@ -29,15 +29,16 @@ kernel's own connection, which is the way the editor's makers give, and so
 also where the editor's window is on another computer than the kernel
 (``demo_page`` quotes them, and says what the editor's page does with an
 address on 127.0.0.1). Each picture goes to the image widget when it is drawn
-(``_put``); the text box and the buttons call what the page's actions call.
+(``_put``); the text box and the button call what the page's actions call.
 They call it on the kernel's main thread: a command typed while a cell runs is
 taken when that cell has ended, and the picture goes on meanwhile. After the
 notebook was moved into another window the widgets are gone there, and the
-live cell and the stop cell are run again.
+live cell is run again.
 
-The cell that shows the view returns at once. So does the notebook's stop cell:
-it shows a button (``StopControl``) and stops nothing until that is pressed, so
-running every cell in a row leaves the demo running.
+The cell that shows the view returns at once. The view has no stop button, and the
+notebook has no stop cell: the demo ends with its kernel (``process_lifetime``).
+``DemoStack.close``, which the next start calls on the demo before it, closes this
+view first and says for every part whether it stopped.
 
 A session has one page and one view. Showing a second view of a session, as
 running the live cell again does, ends the first one's drawing and goes on with
@@ -322,7 +323,7 @@ class DemoView:
         self.picture = None  # the image widget, where the cell shows widgets (``widgets``)
 
     def html(self) -> str:
-        """The cell's output: the picture, the text box, "new layout" and "stop" (in a JupyterLab page
+        """The cell's output: the picture, the text box and "new layout" (in a JupyterLab page
         of a server that relays, also the line of the browser's microphone, which the picture's first
         frame starts), and under them a line of example commands."""
         page = self.page
@@ -345,18 +346,17 @@ class DemoView:
             f'alt="{NO_PICTURE}">'
             '<div style="margin-top:6px">'
             f'<input type="text" placeholder="type a command, then Enter" style="width:420px;{_BOX}" onkeydown="{typed}"> '
-            f'<button style="{_BUTTON}" onclick="{_asks(page, "new_layout")}">new layout</button> '
-            f'<button style="{_BUTTON}" onclick="{_asks(page, "stop")}">stop</button>'
+            f'<button style="{_BUTTON}" onclick="{_asks(page, "new_layout")}">new layout</button>'
             f"{_microphone(page)}"
             "</div>"
             f'<div style="margin-top:6px;opacity:0.8">{_examples()}</div></div>'
         )
 
-    def widgets(self, new_layout, stop):
+    def widgets(self, new_layout):
         """The cell's output in a kernel that VS Code or Cursor started: the same picture, text box,
-        "new layout", "stop" and line of example commands as notebook widgets, which reach their page
-        over the kernel's own connection (``demo_page`` says why). ``new_layout`` and ``stop`` are what
-        the page's actions of those names call.
+        "new layout" and line of example commands as notebook widgets, which reach their page
+        over the kernel's own connection (``demo_page`` says why). ``new_layout`` is what the page's
+        action of that name calls.
 
         The text box sends its text when Enter is pressed or the box is left, which is how the widget
         tells a finished text from one being typed; the text is taken as a command and the box emptied."""
@@ -372,13 +372,11 @@ class DemoView:
                 box.value = ""
 
         box.observe(typed, names="value")
-        buttons = []
-        for name, call in (("new layout", new_layout), ("stop", stop)):
-            buttons.append(ipywidgets.Button(description=name))
-            buttons[-1].on_click(call)
+        button = ipywidgets.Button(description="new layout")
+        button.on_click(new_layout)
         return ipywidgets.VBox([
             self.picture,
-            ipywidgets.HBox([box, *buttons]),
+            ipywidgets.HBox([box, button]),
             ipywidgets.HTML(f'<div style="opacity:0.8">{_examples()}</div>'),
         ])
 
@@ -395,12 +393,8 @@ class DemoView:
             if not self._closing.is_set():
                 self.session.new_layout(self._next_seed())
 
-        def stop(_) -> None:
-            self.close()
-
         self.page.on("command", self._typed)
         self.page.on("new_layout", new_layout)
-        self.page.on("stop", stop)
         # A browser that asks to send its microphone's sound is answered by whoever listens for the
         # session (``DemoStack.listen``); by nobody after this view was closed. A browser that could
         # not start its microphone says why, and the picture's transcript shows it.
@@ -408,7 +402,7 @@ class DemoView:
         self.page.on("microphone_failed", self._microphone_failed)
         # A kernel that VS Code or Cursor started shows widgets: its page reaches the kernel over the
         # kernel's connection and, with the editor on another computer, not at this page's address.
-        shown = self.widgets(new_layout, stop) if by_kernel_connection() else HTML(self.html())
+        shown = self.widgets(new_layout) if by_kernel_connection() else HTML(self.html())
         self._put(jpeg(compose(self.session.snapshot, self.session.transcript, self.session.voice, time.monotonic())))
         display(shown)
         self._thread.start()
@@ -483,50 +477,3 @@ class DemoView:
         self._put(jpeg(compose(
             self.session.snapshot, self.session.transcript, self.session.voice, time.monotonic(), stopped=True,
         )))
-
-
-class StopControl:
-    """A button that stops the demo when it is pressed. Showing it stops nothing.
-
-    The notebook's stop cell shows this instead of stopping: "Run All" runs that cell right after
-    the live cell, and a cell that stopped everything ended the demo a second after it began
-    (2026-11-23: the picture then stood on its first frame, "no microphone"). ``stop`` does the
-    stopping and returns the lines it has to say; it runs once, on the first press. The button is
-    shown the way the view is: an ordinary HTML output that asks the session's page for the action,
-    or, in a kernel that VS Code or Cursor started, a notebook widget (``DemoView.widgets``).
-    """
-
-    def __init__(self, view: DemoView, stop) -> None:
-        self._stop = stop
-        self._pressing = threading.Lock()
-        self.done = False
-        self.said = ""  # what the stop reported, once pressed
-        self.url = view.page.url("stop_everything")
-        self._asks = _asks(view.page, "stop_everything")
-        view.page.on("stop_everything", self._pressed)
-
-    def show(self) -> "StopControl":
-        from IPython.display import HTML, display
-
-        if by_kernel_connection():
-            import ipywidgets
-
-            button = ipywidgets.Button(description="stop everything")
-
-            def pressed(_) -> None:
-                button.disabled, button.description = True, "stopping everything"
-                self._pressed()
-
-            button.on_click(pressed)
-            display(button)
-            return self
-        pressed = self._asks + ";this.disabled=true;this.textContent='stopping everything'"
-        display(HTML(f'<button style="{_BUTTON}" onclick="{pressed}">stop everything</button>'))
-        return self
-
-    def _pressed(self, _: str = "") -> None:
-        with self._pressing:
-            if self.done:
-                return
-            self.done = True
-        self.said = "\n".join(self._stop())

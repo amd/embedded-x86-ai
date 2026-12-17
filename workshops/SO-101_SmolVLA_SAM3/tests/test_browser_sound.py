@@ -375,6 +375,27 @@ def test_a_listener_whose_microphone_cannot_be_opened_says_why_and_stops(monkeyp
     assert not any(thread.is_alive() for thread in listener._threads) and device.empty()
 
 
+def test_a_listener_with_a_thread_that_does_not_end_says_so_instead_of_returning_as_if_stopped(monkeypatch):
+    """``DemoStack.close`` says "stopped" for a listener whose ``stop`` returns: it has to raise when a
+    thread (a request that Gemma has not answered) still runs. A second stop, once it has ended, returns."""
+    device = _device(monkeypatch)
+    listener = Listener(NeverAsked(), settings=load_settings()).start()
+    release = threading.Event()
+    stuck = threading.Thread(target=release.wait, daemon=True, name="stuck-request")
+    stuck.start()
+    listener._threads.append(stuck)
+    try:
+        assert listener.opened.wait(EVENT_S) and listener.error is None
+        with pytest.raises(RuntimeError, match="stuck-request still running 0.2 s after the stop"):
+            listener.stop(timeout_s=0.2)
+        assert not any(thread.is_alive() for thread in listener._threads[:2])  # its own two threads ended
+    finally:
+        release.set()
+        listener.stop()
+    assert not any(thread.is_alive() for thread in listener._threads)
+    assert device.get(timeout=EVENT_S) == "opened" and device.get(timeout=EVENT_S) == "closed"
+
+
 class HeardGemma:
     """Stands in for Gemma's client: whatever sound the listener asks about is the command for the green
     cube. This holds the way of a browser's sound to Gemma's client. The real Gemma hears a sentence sent

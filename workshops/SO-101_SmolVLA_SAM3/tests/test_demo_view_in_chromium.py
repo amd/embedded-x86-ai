@@ -32,7 +32,7 @@ from limits import EVENT_S
 from test_browser_sound import RATE, SAMPLES
 from test_demo_page_relay import Sounds, _read
 from test_demo_view_in_firefox import (  # noqa: F401 (fixtures)
-    A_LATER_OUTPUT_DURING, DRAW, DRAW_LATER, ENDED_WHOLE, HAD_A_KEY_OR_CLICK, LATER, MICROPHONE, SOCKETS, STATE, STEPS, STOP, server, view,
+    A_LATER_OUTPUT_DURING, DRAW, DRAW_LATER, ENDED_WHOLE, HAD_A_KEY_OR_CLICK, LATER, MICROPHONE, SOCKETS, STATE, STEPS, server, view,
 )
 
 pytestmark = pytest.mark.skipif(chromium.available() is not None, reason=str(chromium.available()))
@@ -65,9 +65,6 @@ const look = () => {
 };
 look();
 """
-CLICK = "const [css, done] = arguments; document.querySelector(css).click(); done(true);"
-
-
 @pytest.fixture(scope="module")
 def browser():
     browser = chromium.Chromium()
@@ -110,9 +107,10 @@ def test_the_picture_on_the_page_is_the_frame_shown_last_also_the_one_that_says_
         assert _from_the_page(browser, frame) < SAME, colour
         before = frame
 
-    # "stop": the view draws one last frame, the one that says it is stopped, and none after it.
+    # ``DemoStack.close`` closes the view (a new start does it to the demo before it): it draws one last
+    # frame, the one that says it is stopped, and none after it.
     shown = view.page.number
-    browser.run(CLICK, STOP)
+    view.close()
     with view.page._changed:
         assert view.page._changed.wait_for(lambda: view.page.number > shown, EVENT_S)
     stopped = view.page.frame

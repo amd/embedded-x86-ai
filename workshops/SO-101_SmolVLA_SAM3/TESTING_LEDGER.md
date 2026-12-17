@@ -5766,3 +5766,48 @@ unchanged: 8 scenarios, 8 passed, 0 failed. Seven defects, seven found:
   connection. Every picture drawn is sent, up to 10 a second; the kernel's
   server sends a slow connection the newest picture only, the widget's
   connection has no such rule.
+
+<a id="t-2026-12-17-no-microphone-of-another-computer-in-the-editor"></a>
+## 2026-12-17 — VS Code and Cursor hear no microphone of another computer: read from VS Code's source, and said in the notebook
+
+The user asked whether the notebook in VS Code can use the microphone of the
+computer the editor's window runs on, with the kernel on another machine.
+
+**Read, not measured.** VS Code answers a permission request by where it
+comes from (`src/vs/code/electron-main/app.ts`, main branch of
+`microsoft/vscode`, fetched 2026-12-17; `setPermissionRequestHandler` and
+`setPermissionCheckHandler`). A request from a webview, which a notebook's
+page is, is granted a permission of `allowedPermissionsInWebview`:
+`clipboard-read`, `clipboard-sanitized-write`,
+`deprecated-sync-clipboard-read` and the always allowed ones. `media`, the
+permission for a microphone, is in `allowedPermissionsInCore` only, which
+holds for VS Code's own window. Cursor's build of that file is on the
+user's computer and was not read; no microphone was asked for in an
+editor's notebook page.
+
+**The kernel's machine, read at 11:05:** `arecord -l` says "no soundcards
+found", and PipeWire (`wpctl status`) lists no sound source; the one
+capture stream, of a Python 3.12 process, reads the monitor of PipeWire's
+"Dummy Output". The demo in the kernel that Cursor started therefore hears
+no microphone on this machine.
+
+**The change** is text. The notebook's prerequisites have a paragraph
+"Limitation of VS Code and Cursor: no voice from another computer.", and
+section 2 says the same in bold where a command is given: with the editor
+connected from another computer the person types, or uses JupyterLab. The
+README's "Live demo" has the paragraph with the source.
+
+| Run of `tests/test_demo_notebook_text.py`, without a model | Scenarios | Passed | Failed |
+|---|---:|---:|---:|
+| The repository's working tree | 8 | 8 | 0 |
+| A copy with the notebook as committed at `7b44124` (the limit in neither place) | 8 | 7 | 1 |
+| A copy with the limit missing in section 2 only | 8 | 7 | 1 |
+| A copy with the limit missing under the prerequisites only | 8 | 7 | 1 |
+
+The failing scenario is each time
+`test_section_2_and_the_live_cell_say_whose_microphone_listens_and_that_a_browsers_starts_with_nothing_pressed`.
+
+**Not measured.** That Cursor denies its notebook page the microphone as
+VS Code's source says; a way to bring the microphone of the user's computer
+to the kernel's machine as a sound device over the SSH connection, which
+was named to the user and not researched.

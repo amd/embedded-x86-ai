@@ -342,11 +342,22 @@ microphone) stands in the line under the picture and in the picture's
 transcript, and the relay writes each connection's start, end and refusal
 into JupyterLab's terminal. A browser gives a page its microphone in a
 secure context only: `http://localhost`, the address of a forwarded port,
-is one; the machine's name or address with `http://` is not. In the
-notebook page of VS Code or Cursor no browser's microphone is asked for
-(the widgets there carry no sound, and that page's policy allows an output
-images only), and a person at another computer types, or uses the JupyterLab
-of `notebooks/run_notebooks.sh`.
+is one; the machine's name or address with `http://` is not.
+
+**VS Code and Cursor hear no microphone of another computer.** In a kernel
+that VS Code or Cursor started, the demo hears only the microphone of the
+machine the kernel runs on. With the editor connected to that machine from
+another computer, for example over SSH, the microphone of the computer the
+person sits at is not heard: the person types, or uses the JupyterLab of
+`notebooks/run_notebooks.sh` in a browser there. The notebook's page in the
+editor cannot open a microphone. VS Code grants such a page, a webview, the
+clipboard permissions only, and the permission for a microphone (`media`)
+to its own window alone (`allowedPermissionsInWebview` and
+`allowedPermissionsInCore` in `src/vs/code/electron-main/app.ts`, read on
+2026-12-17 from VS Code's main branch; Cursor's build of that file was not
+read). The page's policy also allows an output images only, so a sound
+could not be sent from it either, and the widgets of the live view carry no
+sound. The notebook says this under its prerequisites and in section 2.
 
 Measured with the start described here and a stand-in for Gemma
 (2026-12-16, `tests/test_browser_microphone_device.py`): the recorded

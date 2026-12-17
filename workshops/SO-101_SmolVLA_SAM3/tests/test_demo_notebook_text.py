@@ -15,7 +15,8 @@
 - Section 2 says where the live view prints its example commands, and the command it quotes itself is one
   of them (demo_view.EXAMPLE_COMMANDS).
 - Section 2 and the live cell say whose microphone listens, that the live view starts the microphone of a
-  browser by itself, and what its line under the picture then reads (demo_view.MICROPHONE_ON).
+  browser by itself, and what its line under the picture then reads (demo_view.MICROPHONE_ON). The
+  prerequisites and section 2 say, in bold, that VS Code and Cursor hear no microphone of another computer.
 - Three words stay apart through the whole notebook: a command is what the user says or types, the robot
   command is what Gemma generates from it, and a pick is the arm's run.
 """
@@ -195,6 +196,18 @@ def test_section_2_and_the_live_cell_say_whose_microphone_listens_and_that_a_bro
     assert f'The line under the picture then reads "{MICROPHONE_ON}"' in give_a_command
     assert "running this cell again turns it on" in give_a_command
     assert "**In VS Code or Cursor** the demo listens to the microphone of the machine this notebook's kernel runs on" in give_a_command
+    # 2026-12-17: the user asked whether the notebook in the editor can use the microphone of the computer
+    # the editor's window runs on. It cannot (the README's "Live demo" names VS Code's source), and the
+    # notebook says so where the editor is chosen and where a command is given, in bold, with the way out.
+    prerequisites = _markdown()[0].split("## Prerequisites")[1].split("\n## ")[0]
+    assert "**Limitation of VS Code and Cursor: no voice from another computer.**" in prerequisites
+    assert "hears only the microphone of the machine the notebook's kernel runs on" in prerequisites
+    in_bold = [part for part in re.findall(r"\*\*([^*]+)\*\*", give_a_command) if part.startswith("It cannot listen")]
+    assert len(in_bold) == 1, give_a_command
+    for place in (prerequisites, in_bold[0]):
+        assert "editor gives a notebook no access to a microphone" in place, place
+        assert "from another computer, for example over SSH" in place, place
+        assert "you type your commands" in place and "use JupyterLab" in place, place
     controls = section.split("**Controls.**")[1].split("**How a pick ends.**")[0]
     assert re.findall(r"^- \*\*([^*]+)\*\*", controls, re.M) == ["new layout", "stop"]  # the view's two buttons
     assert "use this browser's microphone" not in "\n".join(_markdown())

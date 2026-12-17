@@ -32,12 +32,16 @@ import os
 import select
 import shutil
 import signal
+import sys
 from pathlib import Path
 from typing import Callable
 
 # How long a part gets to end after SIGTERM before it is killed. The one wait for every part:
 # ``voice.server.GemmaServer.close`` uses it, and so does ``Registry.end_leftovers``.
 TERM_WAIT_S = 5.0
+# The registry role for the notebook kernel that owns the running demo. Ended first by another
+# kernel's start so its in-process microphone listener stops and its children are reaped cleanly.
+KERNEL_ROLE = "demo kernel"
 
 
 def ends_with_its_starter(command: list[str]) -> list[str]:
@@ -84,6 +88,86 @@ def end_process(pid: int, term_s: float = TERM_WAIT_S) -> str:
         os.close(descriptor)
 
 
+def _proc_state(pid: int, proc_root: Path = Path("/proc")) -> str | None:
+    """Single-letter process state from ``/proc/<pid>/stat`` (for example 'S', 'R', 'Z'), or None."""
+    try:
+        text = (proc_root / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    parts = text.rsplit(")", 1)
+    if len(parts) != 2:
+        return None
+    fields = parts[1].split()
+    return fields[0] if fields else None
+
+
+def other_workshop_kernels(venv_root: Path | str | None = None, proc_root: Path = Path("/proc")) -> list[int]:
+    """PIDs of other live ``ipykernel_launcher`` processes running from this workshop's virtual
+    environment (``venv_root``, defaulting to ``sys.prefix``). Excludes this process and zombies."""
+    root = os.path.abspath(str(venv_root or sys.prefix))
+    prefix = root + os.sep
+    me = os.getpid()
+    uid = os.getuid()
+    found: list[int] = []
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == me:
+            continue
+        try:
+            if entry.stat().st_uid != uid:
+                continue
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        if not raw:
+            continue
+        argv = [arg.decode("utf-8", errors="replace") for arg in raw.split(b"\x00") if arg]
+        if len(argv) < 2:
+            continue
+        if not os.path.abspath(argv[0]).startswith(prefix):
+            continue
+        if "ipykernel_launcher" not in argv[1:]:
+            continue
+        if _proc_state(pid, proc_root) == "Z":
+            continue
+        found.append(pid)
+    return sorted(found)
+
+
+def end_other_kernels(
+    venv_root: Path | str | None = None,
+    say: Callable[[str], None] = print,
+    term_s: float = TERM_WAIT_S,
+    proc_root: Path = Path("/proc"),
+) -> list[int]:
+    """End every other live ``ipykernel_launcher`` running from this workshop's virtual environment.
+
+    Works even when ``demo-processes.json`` is missing, overwritten, or written by an older version
+    of the workshop that did not record the kernel PID. Raises ``RuntimeError`` if any kernel
+    refuses to end."""
+    ended: list[int] = []
+    failed: list[int] = []
+    for pid in other_workshop_kernels(venv_root, proc_root):
+        try:
+            how = end_process(pid, term_s)
+        except RuntimeError as error:
+            say(f"{KERNEL_ROLE}: other workshop kernel (process {pid}), NOT ended ({error})")
+            failed.append(pid)
+            continue
+        if how != "gone":
+            say(f"{KERNEL_ROLE}: other workshop kernel (process {pid}), {how}")
+            ended.append(pid)
+    if failed:
+        raise RuntimeError("other workshop kernels not ended: " + ", ".join(str(p) for p in failed))
+    return ended
+
+
 class Registry:
     """The processes a demo started, in a file: ``role -> {"pid", "started", "owner"}``."""
 
@@ -120,16 +204,20 @@ class Registry:
 
     def end_leftovers(self, say: Callable[[str], None] = print, term_s: float = TERM_WAIT_S) -> list[str]:
         """End every process the registry names that still runs as the very process it names, say so
-        for each, and empty the registry. A row whose process has ended, or whose number another program
-        holds now, is dropped without a word. Returns the roles that were ended.
+        for each, and empty the registry. A row whose process has ended, whose number another program
+        holds now, or that names this very process is dropped without a word. An earlier demo kernel
+        (``KERNEL_ROLE``) is ended before its children so its in-process threads stop and its children
+        exit cleanly without zombies. Returns the roles that were ended.
 
         Raises ``RuntimeError`` naming the parts that could not be ended; their rows stay."""
         rows = self._rows()
         ended: list[str] = []
         failed: list[str] = []
-        for role, row in list(rows.items()):
+        me = os.getpid()
+        ordered = sorted(rows.items(), key=lambda item: (item[0] != KERNEL_ROLE,))
+        for role, row in ordered:
             pid = row.get("pid")
-            if not isinstance(pid, int) or started_at(pid) != row.get("started"):
+            if not isinstance(pid, int) or pid == me or started_at(pid) != row.get("started"):
                 del rows[role]
                 continue
             try:

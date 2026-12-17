@@ -19,6 +19,7 @@ the SAPIEN scene, the microphone) around a session and closes them.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -28,7 +29,7 @@ from typing import Callable
 
 from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
 from so101_smolvla_sam3.demo_console import Snapshot, VoiceLevel, cubes_in_bin
-from so101_smolvla_sam3.process_lifetime import Registry
+from so101_smolvla_sam3.process_lifetime import KERNEL_ROLE, Registry, end_other_kernels
 from so101_smolvla_sam3.pick_place import (
     DEFAULT_STEPS_PER_PICK,
     PickCommand,
@@ -437,7 +438,11 @@ class DemoStack:
                 previous.close(say)
             except RuntimeError as error:
                 say(f"{error}; ending what is left of it by its process numbers")
+        end_other_kernels(say=say)
         self.registry.end_leftovers(say)
+        # Record this kernel so a later start in another kernel ends this one (and its in-process
+        # microphone listener) cleanly instead of leaving a competing listener and defunct children.
+        self.registry.note(KERNEL_ROLE, os.getpid())
 
     def start(self, say: Callable[[str], None] = print) -> "DemoStack":
         from so101_smolvla_sam3.policy_env import create_policy_environment
@@ -581,5 +586,6 @@ class DemoStack:
             self.server = None
         if failed:
             raise RuntimeError("not stopped: " + ", ".join(failed))
+        self.registry.forget(KERNEL_ROLE)
         if DemoStack._running is self:
             DemoStack._running = None

@@ -17,9 +17,17 @@ import pytest
 from limits import EVENT_S
 from test_demo import STOPPED_LINES, _session, _stack_of
 
+from so101_smolvla_sam3 import demo as demo_module
 from so101_smolvla_sam3 import process_lifetime
 from so101_smolvla_sam3.demo import DemoStack
-from so101_smolvla_sam3.process_lifetime import Registry, ends_with_its_starter, end_process, started_at
+from so101_smolvla_sam3.process_lifetime import (
+    KERNEL_ROLE,
+    Registry,
+    end_other_kernels,
+    end_process,
+    ends_with_its_starter,
+    started_at,
+)
 
 # The part of a starter: it starts what must end with it, says the part's process number, and waits to be ended.
 STARTER = """
@@ -200,6 +208,7 @@ def test_end_process_says_how_it_ended_a_process():
 def test_a_start_ends_the_demo_this_kernel_started_before_and_says_what_stopped(tmp_path, monkeypatch):
     """The notebook's first cell run again, after its live view was closed with the browser."""
     monkeypatch.setattr(DemoStack, "_running", None)
+    monkeypatch.setattr(demo_module, "end_other_kernels", lambda *a, **kw: [])
     _, _, session = _session()
     ended, said = [], []
     earlier = _stack_of(session, ended)
@@ -218,6 +227,7 @@ def test_a_start_ends_the_demo_this_kernel_started_before_and_says_what_stopped(
 
 def test_a_start_ends_what_the_earlier_one_could_not_by_its_process_number(tmp_path, monkeypatch):
     monkeypatch.setattr(DemoStack, "_running", None)
+    monkeypatch.setattr(demo_module, "end_other_kernels", lambda *a, **kw: [])
     _, _, session = _session()
     ended, said = [], []
     earlier = _stack_of(session, ended, broken={"sam3"})
@@ -232,10 +242,82 @@ def test_a_start_ends_what_the_earlier_one_could_not_by_its_process_number(tmp_p
         assert "not stopped: SAM 3 worker; ending what is left of it by its process numbers" in said
         assert part.wait(timeout=EVENT_S) == -signal.SIGTERM
         assert said[-1].startswith("SAM 3 worker: left over from an earlier start") and said[-1].endswith(", ended")
-        assert json.loads(later.registry.path.read_text()) == {}
+        assert list(json.loads(later.registry.path.read_text())) == [KERNEL_ROLE]
+        assert json.loads(later.registry.path.read_text())[KERNEL_ROLE]["pid"] == os.getpid()
     finally:
         kill_quietly(part.pid)
         part.wait()
+
+
+def test_a_start_in_another_kernel_ends_the_earlier_kernel_and_its_part_with_no_self_kill(tmp_path):
+    """When a second kernel starts the demo while an earlier kernel is still alive (for example,
+    VS Code left open after switching to JupyterLab), the earlier kernel is ended first so its
+    in-process microphone listener stops and its children exit cleanly; the current process is
+    never ended."""
+    registry, said = Registry(tmp_path / "demo-processes.json"), []
+    starter = subprocess.Popen(
+        [sys.executable, "-c", STARTER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+    )
+    part = int(starter.stdout.readline())
+    try:
+        # Register child before kernel to verify end_leftovers still ends the kernel first.
+        registry.note("Gemma server", part)
+        registry.note(KERNEL_ROLE, starter.pid)
+        ended = registry.end_leftovers(said.append)
+        assert ended[0] == KERNEL_ROLE
+        assert starter.wait(timeout=EVENT_S) == -signal.SIGTERM
+        assert ended_within(part, EVENT_S)
+        assert json.loads(registry.path.read_text()) == {}
+        # A row naming this very process is skipped without ending ourselves.
+        registry.note(KERNEL_ROLE, os.getpid())
+        said.clear()
+        assert registry.end_leftovers(said.append) == [] and said == []
+        assert json.loads(registry.path.read_text()) == {}
+    finally:
+        kill_quietly(part)
+        if starter.poll() is None:
+            starter.kill()
+            starter.wait(timeout=EVENT_S)
+
+
+def test_end_other_kernels_ends_unregistered_workshop_kernels_and_leaves_others_alone(tmp_path):
+    """Even without a demo-processes.json row (for example a kernel started before this fix or
+    after the file was overwritten), another ipykernel_launcher from this workshop's venv is
+    ended, while a non-kernel process in the same venv and a kernel in another venv are untouched."""
+    venv_a = tmp_path / "venv-a"
+    venv_b = tmp_path / "venv-b"
+    for venv in (venv_a, venv_b):
+        (venv / "bin").mkdir(parents=True)
+        (venv / "bin" / "python").symlink_to(sys.executable)
+
+    # 1. A simulated ipykernel_launcher from venv_a (must be ended).
+    workshop_kernel = subprocess.Popen(
+        [str(venv_a / "bin" / "python"), "-c", "import time; time.sleep(600)", "ipykernel_launcher"],
+        stdin=subprocess.DEVNULL,
+    )
+    # 2. A non-kernel python process from venv_a (must be left alone).
+    non_kernel = subprocess.Popen(
+        [str(venv_a / "bin" / "python"), "-c", "import time; time.sleep(600)", "something_else"],
+        stdin=subprocess.DEVNULL,
+    )
+    # 3. A simulated ipykernel_launcher from another project's venv_b (must be left alone).
+    other_project_kernel = subprocess.Popen(
+        [str(venv_b / "bin" / "python"), "-c", "import time; time.sleep(600)", "ipykernel_launcher"],
+        stdin=subprocess.DEVNULL,
+    )
+    said: list[str] = []
+    try:
+        ended = end_other_kernels(venv_a, say=said.append)
+        assert ended == [workshop_kernel.pid]
+        assert workshop_kernel.wait(timeout=EVENT_S) == -signal.SIGTERM
+        assert said == [f"{KERNEL_ROLE}: other workshop kernel (process {workshop_kernel.pid}), ended"]
+        assert not ended_within(non_kernel.pid, 0.0)
+        assert not ended_within(other_project_kernel.pid, 0.0)
+    finally:
+        for proc in (workshop_kernel, non_kernel, other_project_kernel):
+            kill_quietly(proc.pid)
+            proc.wait()
 
 
 def test_a_part_that_stops_leaves_no_row_and_one_that_does_not_keeps_its_row(tmp_path, monkeypatch):

@@ -70,9 +70,12 @@ LIB_PATTERNS = [
 # CUDA feature detection.
 FEATURE_PATTERNS = [
     ("Inline PTX",                r"\basm\s*(?:volatile\s*)?\("),
-    ("WMMA C++ API",              r"nvcuda::wmma|wmma::fragment|wmma::load_matrix_sync|wmma::mma_sync"),
+    # Include the header form: a TU that includes <mma.h> is using WMMA even if
+    # the usage sits in another file. triage_kernel_port.py keys on the same set,
+    # and the two must agree -- they answer the same question about one tree.
+    ("WMMA C++ API",              r"#include\s*[<\"]mma\.h[>\"]|nvcuda::wmma|wmma::fragment|wmma::load_matrix_sync|wmma::mma_sync"),
     ("mma.sync PTX",              r"mma\.sync|mma\.m\d+n\d+k\d+"),
-    ("Warp-sync primitives",      r"__shfl_(?:sync|xor_sync|up_sync|down_sync)|__ballot_sync|__activemask|__any_sync|__all_sync|__match_(?:any|all)_sync"),
+    ("Warp-sync primitives",      r"__shfl_(?:sync|xor_sync|up_sync|down_sync)|__ballot_sync|__activemask|__any_sync|__all_sync|__match_(?:any|all)_sync|__syncwarp"),
     ("Cooperative groups",        r"cooperative_groups|cg::|cooperative_groups::"),
     ("CUDA Graphs",               r"cudaGraph_t|cudaStreamBeginCapture|cudaGraphLaunch|cudaGraphInstantiate"),
     ("Dynamic Parallelism",       r"<<<[^>]+>>>\s*[^;]*;.*<<<", ),  # weak; also flag by attribute
@@ -212,7 +215,7 @@ def detect_hipify_artifacts(root: Path) -> dict:
 def detect_target_arches(root: Path) -> list[str]:
     """Look for -arch / -gencode / --offload-arch flags in build files and scripts.
     Honors SKIP_DIRS so we don't pick up identifiers from preprocessed / port-artifact
-    files (e.g. `hipblasStrsm_64` matching sm_64)."""
+    files (e.g. a library symbol ending in `_64` matching an arch pattern)."""
     arch_pat = re.compile(r"\b(sm_\d{2,3}|compute_\d{2,3}|gfx\w+)\b")
     # Only look at flag contexts so we don't grab API-name false positives.
     flag_pat = re.compile(

@@ -399,15 +399,14 @@ HIP CDP has **limited support** on some architectures:
 
 | GPU | CDP Support | Notes |
 |-----|-------------|-------|
-| gfx90a (MI200) | Partial | Simple launches may work |
-| gfx942 (MI300X) | Partial | Simple launches may work |
-| gfx1100+ (RDNA3) | Limited | Not recommended |
+| wave64 data-center targets | Partial | Simple launches may work |
+| wave32 targets | Limited | Not recommended |
 
 ### Requirements for CDP in HIP
 
 ```cpp
 // Compile with
-// hipcc -fgpu-rdc --offload-arch=gfx90a ...
+// hipcc -fgpu-rdc --offload-arch=$GPU_ARCH ...
 
 // Simple launches only
 __global__ void parent() {
@@ -531,7 +530,7 @@ while (!queue.empty()) {
 
 **Time to convert:** 30 minutes
 
-**Performance:** 2x faster (no CDP overhead)
+**Performance:** faster, because the CDP launch overhead is gone
 
 ---
 

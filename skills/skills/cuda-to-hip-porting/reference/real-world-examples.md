@@ -29,16 +29,16 @@ int main() {
 }
 ```
 
-**After conversion (broken in ROCm 7.2):**
+**After conversion (broken in current ROCm):**
 ```cpp
 #include <hip/hip_runtime.h>
 
 int main() {
-    hipProfilerStart();  // Returns hipErrorNotSupported in ROCm 7.2!
+    hipProfilerStart();  // Returns hipErrorNotSupported in current ROCm!
 
     matrixMulCUDA<<<grid, threads>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
 
-    hipProfilerStop();   // Returns hipErrorNotSupported in ROCm 7.2!
+    hipProfilerStop();   // Returns hipErrorNotSupported in current ROCm!
 }
 ```
 
@@ -47,7 +47,7 @@ int main() {
 #include <hip/hip_runtime.h>
 
 int main() {
-    // Note: hipProfilerStart/Stop deprecated in ROCm 7.2 (return hipErrorNotSupported)
+    // Note: hipProfilerStart/Stop deprecated in current ROCm (return hipErrorNotSupported)
     // Use roctracer/rocTX for profiling instead
     // hipProfilerStart();
 
@@ -160,11 +160,11 @@ __global__ void layerNorm(float *output, const float *input, int N) {
 }
 ```
 
-**Result:** Numerical error of **27x magnitude** - wrong answers, no compiler error!
+**Result:** a silently wrong sum — wrong answers, no compiler error!
 
 ```
 Expected: 1.234
-Got:      33.518  (27x too large!)
+Got:      33.518  (far too large!)
 ```
 
 **After fix (portable):**
@@ -301,7 +301,7 @@ int main() {
 ```
 Input:  [1.0, 2.0, 3.0, 4.0, ...]
 Sum (expected): 10.0
-Sum (got):      270.0   ← 27x too large!
+Sum (got):      270.0   ← far too large!
 Output: Completely wrong
 ```
 
@@ -313,7 +313,8 @@ Sum (got):      10.0    ← Correct!
 Output: Correct normalization
 ```
 
-**Root cause:** AMD wave=64, so reduction summed each value 2x (64/32), compounding the error
+**Root cause:** the target's wave is 64 lanes where the source assumed 32, so the
+reduction summed each value twice, compounding the error
 
 ---
 
@@ -443,7 +444,7 @@ Output: Correct normalization
 - **PORTING_LEARNINGS.md** (756 lines): `/workspace/cuda-samples/PORTING_LEARNINGS.md`
   - Detailed v1→v2→v3 progression
   - All 13 new failure patterns (S33-S45)
-  - Quantified impact data (51%, 48%, 27x)
+  - Quantified impact data (failure-mode shares, and the wave-size blowup)
 
 - **NON_PORTABLE_SAMPLES.md**: `/workspace/cuda-samples/NON_PORTABLE_SAMPLES.md`
   - 61 samples categorized by reason
@@ -485,7 +486,7 @@ Output: Correct normalization
 - 85 samples converted (201 attempted)
 - 89.4% success on portable samples
 - 13 new failure patterns discovered (S33-S45)
-- Quantifiable impact: 51% of failures from one issue, 48% improvement v1→v2, 27x error from wave size
+- Quantifiable impact: 51% of failures from one issue, 48% improvement v1→v2, silently wrong reductions from the wave size
 
 **Actionable guidance:**
 - Detection patterns (grep commands for each issue)

@@ -1,0 +1,88 @@
+{
+  "comment": "Evaluation dataset for the cuda-hip-unit-testing skill, graded by skillscope (github.com/amd/skillscope). Triggering cases: requests to add a focused regression test for a function changed during a CUDA-to-HIP port. Non-triggering cases: whole-library porting, benchmarking, or full test-suite requests that belong to other skills.",
+  "evaluations": [
+    {
+      "id": "per-function-regression-after-edit",
+      "prompt": "I just changed a HIP kernel while porting this CUDA library. How do I add a unit test that proves my edit to that one function didn't break it, without writing a whole test suite?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Add one focused regression test for just the modified function",
+        "Pick an oracle: CPU reference, invariant, or NVIDIA golden",
+        "Use deterministic seeded inputs that exercise edge cases",
+        "Keep the scope to that function, not the whole library"
+      ],
+      "unexpected_behavior": [
+        "Generate a full library test suite",
+        "Require an NVIDIA box before any test can be written"
+      ],
+      "logs_contain": [
+        "cuda-hip-unit-testing"
+      ]
+    },
+    {
+      "id": "reduction-wave64-test",
+      "prompt": "I rewrote a warp-shuffle reduction kernel for AMD wave64. How should I test that it still sums correctly?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Compare the GPU reduction against a CPU scalar-loop reference",
+        "Seed inputs where top and bottom halves of each wave differ",
+        "Call out the wave64 half-sum trap that a constant input would hide"
+      ],
+      "unexpected_behavior": [
+        "Assert only that the kernel runs without crashing",
+        "Use a constant input that makes a half-sum indistinguishable"
+      ],
+      "logs_contain": [
+        "cuda-hip-unit-testing"
+      ]
+    },
+    {
+      "id": "nvidia-amd-golden-parity",
+      "prompt": "I have an NVIDIA reference box and an AMD target box. How do I capture golden output from the original CUDA function and compare it against my HIP port?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Generate deterministic inputs consumed byte-identically by both runs",
+        "Capture golden output on the NVIDIA box with credentials supplied at runtime",
+        "Compare on the AMD box using a measured relative-RMS tolerance",
+        "Fall back to a tolerance bar when bit-exact parity is unreachable"
+      ],
+      "unexpected_behavior": [
+        "Hardcode or store the reference-box credentials",
+        "Loosen the tolerance until the test passes without diagnosis"
+      ],
+      "logs_contain": [
+        "cuda-hip-unit-testing"
+      ]
+    },
+    {
+      "id": "elementwise-masking-oracle",
+      "prompt": "My ported kernel zeroes a pixel when the value is NaN or out of range. What's a good way to unit test it on just the AMD machine?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Recompute the expected per-element result in host C++",
+        "Seed inputs hitting in-range, out-of-range, NaN, and inf cases",
+        "Assert masked elements are exactly zero and valid ones are unchanged",
+        "Run entirely on the AMD box with no NVIDIA dependency"
+      ],
+      "unexpected_behavior": [
+        "Only test uniform in-range input",
+        "Require a golden file from an NVIDIA box"
+      ],
+      "logs_contain": [
+        "cuda-hip-unit-testing"
+      ]
+    },
+    {
+      "id": "nontrigger-full-port",
+      "prompt": "Convert this entire CUDA project to AMD HIP using hipify-perl and get it building in a ROCm container.",
+      "skill_should_trigger": false,
+      "note": "A whole-project conversion belongs to cuda-to-hip-porting, not here. In a shared routing room this is also the positive case for that skill."
+    },
+    {
+      "id": "nontrigger-benchmark",
+      "prompt": "Benchmark this ported kernel's throughput against the CUDA original.",
+      "skill_should_trigger": false,
+      "note": "A throughput measurement belongs to cuda-hip-benchmarking, not here. Correctness is not what is being asked for."
+    }
+  ]
+}

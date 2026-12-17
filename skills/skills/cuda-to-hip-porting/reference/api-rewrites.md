@@ -110,7 +110,7 @@ __any_sync(mask, pred)           →  __any(pred)
 __all_sync(mask, pred)           →  __all(pred)
 ```
 
-**Note:** `__ballot()` returns 64-bit on CDNA (64-thread wavefront).
+**Note:** `__ballot()` returns 64-bit on wave64 (64-thread wavefront).
 
 ---
 
@@ -128,15 +128,29 @@ make_float2(3.0f, 3.0f);
 
 ---
 
-## Cache Control Intrinsics (S10)
+## Cache Control Intrinsics — see S181
 
-HIP has no equivalents. Replace with plain memory access:
+**This section previously carried the label (S10), which belongs to PTX Assembly
+Replacement below, and it gave the wrong advice. Both are corrected here.**
+
+It read *"HIP has no equivalents. Replace with plain memory access"*, mapping
+`__stcs(p, v) → *p = v` and `__ldcs(p) → *p`. **ROCm does have equivalents**, the
+substitution above is not semantics-preserving for performance, and keeping the
+hint measured a solid win on one library:
 
 ```cpp
-__stcs(out + idx, val);   →  *(out + idx) = val;
-__ldcs(in + idx);         →  *(in + idx);
-__stcg(ptr, v);           →  *ptr = v;
+__ldcs(in + idx);         →  __builtin_nontemporal_load(in + idx);
+__stcs(out + idx, val);   →  __builtin_nontemporal_store(val, out + idx);
 ```
+
+These emit `slc`+`dlc` on gfx11. Dropping the hint is a silent doubling of
+traffic in a kernel whose reuse the source GPU was caching, and hipify does not
+merely drop it — it **miscompiled** `__ldcs(x + c)` to `(*x + c)` in three
+kernels, which compiled cleanly and produced garbage.
+
+Full pattern, both failure modes and the measurements: **S181** in
+`reference/additional-patterns.md`. The cache-behaviour problem the hint is
+usually papering over is **S180**.
 
 ---
 
@@ -159,7 +173,18 @@ rocwmma::load_matrix_sync(a_frag, ptr, ldm);
 rocwmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
 ```
 
-**Block size:** CUDA warp=32, AMD CDNA wavefront=64. Adjust thread counts.
+**Block size:** CUDA warp=32. AMD **wave64** wavefront=64 — adjust thread counts.
+AMD **wave32** (gfx10/11/12) defaults to wavefront=32, same as CUDA — do *not*
+adjust, and see S133 before applying any wave64 fix here. Note wave32 can be built
+wave64 with `-mwavefrontsize64`; 32 is the default and the width that keeps
+comparisons against the CUDA original honest (S147).
+
+> **This section is the API mapping only.** The layout rules that decide whether
+> the ported kernel is *correct* — free transposes via `col_major` operand reads,
+> the accumulator→operand relayout that has no gfx11 equivalent, accumulate
+> precision, and how to pin all of it with a test — are in
+> `reference/rocwmma-fragment-layouts.md` (**S128–S132**). Read that before
+> writing fragment code.
 
 ---
 
@@ -176,6 +201,47 @@ rocwmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
 
 ---
 
+## S149: Three hipBLAS Gaps hipify Does Not Cover
+
+**hipify-perl can translate a cuBLAS file with zero warnings and still leave it
+broken.** Measured on fp6_llm: `tests/cpp/*.cu` hipified clean and then needed
+three fixes, the last of which compiles perfectly and fails at run time.
+
+| # | Symptom | Cause | Fix |
+|--:|---|---|---|
+| 1 | `'hipblas.h' file not found` | hipify emits the flat include; ROCm ships it under a directory | `#include <hipblas/hipblas.h>` |
+| 2 | `no matching function for call to 'hipblasGemmEx'` | cuBLAS types the *compute type* argument as a **data** type (`CUDA_R_32F`); hipBLAS has a separate `hipblasComputeType_t`. hipify maps the enum correctly but cannot know this argument is a different type. | `HIP_R_32F` → `HIPBLAS_COMPUTE_32F`, **in the compute-type position only** — the data-type arguments stay `HIP_R_16F` |
+| 3 | **Runtime** `HIPBLAS_STATUS_INVALID_ENUM` (10) | `static_cast<cublasGemmAlgo_t>(0)` is `CUBLAS_GEMM_ALGO0`. hipify translates the *type name* but not the *value*, and the two enums do not overlap: `hipblasGemmAlgo_t` has exactly one valid member. | `HIPBLAS_GEMM_DEFAULT` (== 160) |
+
+### Why #3 is the expensive one
+
+It compiles cleanly, links cleanly, and returns a status code that most CUDA
+sample harnesses discard. On fp6_llm the only symptom was an error printed from
+a line inside the *timing* loop, with no compiler diagnostic anywhere. Check the
+status of every `hipblas*` call while porting, even where upstream did not:
+
+```cpp
+#define HIPBLAS_CHECK(x) do { hipblasStatus_t s_ = (x);                      \
+    if (s_ != HIPBLAS_STATUS_SUCCESS) {                                      \
+        fprintf(stderr, "hipBLAS error %d at %s:%d\n", int(s_),              \
+                __FILE__, __LINE__);                                         \
+        abort(); } } while (0)
+```
+
+### The general lesson
+
+hipify maps **types** and **symbols**. It does not reason about:
+
+- which *argument position* a given type belongs in (#2),
+- whether a numeric *value* is still valid under the renamed type (#3),
+- header layout differences (#1).
+
+A clean hipify run over library call sites is the start of the work, not the
+end. After hipifying any BLAS/FFT/RAND code, grep for
+`static_cast<.*Algo_t>` and for bare integer literals passed as enums.
+
+---
+
 ## PTX Assembly Replacement (S10)
 
 | PTX | HIP Equivalent |
@@ -185,7 +251,7 @@ rocwmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
 | `vote.ballot` | `__ballot(pred)` |
 | `mma.sync.*` | rocWMMA or MFMA builtins |
 | `nanosleep` | No equivalent, remove |
-| `cp.async.*` | `__builtin_amdgcn_global_load_lds` (gfx90a+) |
+| `cp.async.*` | `__builtin_amdgcn_global_load_lds` (not on every target — check yours) |
 
 ---
 
@@ -239,11 +305,11 @@ typedef unsigned int uint;
 
 ---
 
-## Deprecated ROCm 7.2 APIs (S33)
+## Deprecated current ROCm APIs (S33)
 
 ### Profiler APIs
 
-**Status:** Deprecated in ROCm 7.2 - always return `hipErrorNotSupported`
+**Status:** Deprecated in current ROCm - always return `hipErrorNotSupported`
 
 | CUDA API | HIP API (Deprecated) | Replacement |
 |----------|---------------------|-------------|
@@ -252,13 +318,13 @@ typedef unsigned int uint;
 
 **Fix pattern:**
 ```cpp
-// Before (fails in ROCm 7.2+)
+// Before (fails in current ROCm)
 checkCudaErrors(hipProfilerStart());
 // kernel launches
 checkCudaErrors(hipProfilerStop());
 
 // After (comment out with note)
-// Note: hipProfilerStart/Stop deprecated in ROCm 7.2 (return hipErrorNotSupported)
+// Note: hipProfilerStart/Stop deprecated in current ROCm (return hipErrorNotSupported)
 // Use roctracer/rocTX for profiling instead
 // checkCudaErrors(hipProfilerStart());
 // kernel launches
@@ -377,16 +443,75 @@ fi
 
 ---
 
+## Async Copy from Transient Host Buffer (S72)
+
+### The Problem
+
+An **async** host↔device copy (`hipMemcpyAsync`, `hipMemcpy2DAsync`) does **not** block the
+host. If the *host-side* buffer is a local/temporary (stack variable, function-scoped
+`std::vector`/Eigen matrix, or any object destroyed when the function returns), and the
+function returns before the stream finishes the copy, the runtime keeps reading freed
+memory — a **use-after-free of the host source**. It compiles cleanly, `hipify` preserves the
+CUDA code verbatim, and it often *appears* to work (or passes some tests) because the race
+only sometimes loses. Symptoms: intermittent garbage/NaN/denormals in the uploaded data,
+values that are "close but wrong", or results that change run-to-run.
+
+This is easy to miss because CUDA code frequently gets away with it (different timing, and
+pageable-memory copies are effectively synchronous on many NVIDIA paths); on ROCm the same
+pattern corrupts data.
+
+### Detection Patterns
+
+```bash
+# async copies whose host pointer may be a local/temporary
+grep -rnE 'hipMemcpy(2D)?Async\(' . --include=*.cpp --include=*.hip
+```
+Flag any call where the **host** side is a function-local buffer (e.g. `temp.data()`,
+`vec.data()`, `&localVar`) and the enclosing function returns without a
+`hipStreamSynchronize` / `hipDeviceSynchronize` on that stream first.
+
+### Fix
+
+Synchronize the stream before the transient host buffer goes out of scope:
+
+```cpp
+// BEFORE (race: temp is destroyed on return while the async copy may still read it)
+void upload(GPUImage& img, hipStream_t s) {
+  Eigen::MatrixXf temp = build();          // stack-local host buffer
+  img.copy(ToGPU, temp.data(), s);         // hipMemcpy2DAsync — async!
+}                                          // <-- temp freed here, copy may be mid-flight
+
+// AFTER
+void upload(GPUImage& img, hipStream_t s) {
+  Eigen::MatrixXf temp = build();
+  img.copy(ToGPU, temp.data(), s);
+  hipStreamSynchronize(s);                 // ensure the copy finished reading temp
+}
+```
+
+Alternatives when a per-call sync is too costly: keep the host buffer alive until a later
+sync point (e.g. a member/owned buffer rather than a stack temp), or use pinned
+(`hipHostMalloc`) memory with an explicit sync before reuse. The core rule: **the host source
+of an async copy must outlive the copy.**
+
+**Real-world instance:** in the cuVSLAM port, `GPULinearSystem::set()` uploaded a stack-local
+Eigen `pose_block_temp` via an async pitched copy and returned immediately; the bundle-adjustment
+solver then read a corrupted matrix, failing 5 SBA unit tests intermittently. Adding
+`hipStreamSynchronize(s)` before return fixed all 5 (35/35 pass).
+
+---
+
 ## Wave Size Portability (S39)
 
 ### The Problem
 
 **NVIDIA:** 32 threads per warp
-**AMD:** 64 threads per wave (CDNA/RDNA)
+**AMD:** 64 threads per wave (wave64/wave32)
 
 Hardcoding 32 causes silent numerical errors!
 
-**Impact:** Test case showed 27x magnitude error from hardcoded wave size.
+**Impact:** the test case produced a silently wrong sum — each value counted
+twice — from the hardcoded wave size.
 
 ### Detection Patterns
 
@@ -466,7 +591,7 @@ If absolutely necessary to handle both:
 #if defined(__CUDA_ARCH__)
     const int WARP_SIZE = 32;
 #elif defined(__HIP_DEVICE_COMPILE__)
-    const int WARP_SIZE = warpSize;  // 64 on CDNA
+    const int WARP_SIZE = warpSize;  // 64 on wave64
 #endif
 ```
 
@@ -649,32 +774,319 @@ __global__ void convert8uTo32f_kernel(
 }
 ```
 
-### OpenCV with HIP Backend Setup
+---
 
-```cmake
-# CMakeLists.txt
-find_package(OpenCV REQUIRED)
-find_package(hip REQUIRED)
+### Real-World NPP Replacement: Bi3D Case Study
 
-target_link_libraries(${PROJECT_NAME}
-    ${OpenCV_LIBS}
-    hip::device
-)
-```
+**Project:** NVIDIA Isaac ROS Bi3D stereo depth estimation
+
+**NPP usage pattern:** 6 NPP sigmoid activation calls per inference iteration
+
+**Migration strategy:** Replace with single fused HIP kernel
+
+#### NPP → Custom HIP Kernel Mapping
+
+| NPP Function | Custom HIP Kernel | Effect |
+|--------------|------------------|-------------|
+| `nppiExp_32f_C1IR` (×6 calls) | `fusedSigmoid_kernel` (1 call) | **fewer kernel launches** |
+| `nppiDivC_32f_C1IR` (×6 calls) | ↑ Fused into sigmoid | **Eliminated** |
+| `nppiAddC_32f_C1IR` (×6 calls) | ↑ Fused into sigmoid | **Eliminated** |
+
+**Total:** 18 NPP calls → **1 fused kernel**
+
+#### Fused Sigmoid Kernel (Real Implementation)
 
 ```cpp
-// Enable OpenCV HIP backend (ROCm 6.0+)
-#include <opencv2/core.hpp>
-#include <opencv2/core/hip.hpp>
+// Replaces: exp(x) / (1 + exp(x)) computed via 3 NPP calls each
+__global__ void fusedSigmoid_kernel(float* data, int size) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= size) return;
+    
+    // Fused sigmoid: 1 / (1 + exp(-x))
+    data[idx] = 1.0f / (1.0f + expf(-data[idx]));
+}
 
-// Use GpuMat for GPU operations
-cv::cuda::GpuMat gpuSrc, gpuDst;
-gpuSrc.upload(cpuMat);
-cv::cuda::resize(gpuSrc, gpuDst, cv::Size(newW, newH));
-gpuDst.download(cpuResult);
+// Launch once instead of 18 NPP calls
+int threads = 256;
+int blocks = (size + threads - 1) / threads;
+fusedSigmoid_kernel<<<blocks, threads>>>(d_data, size);
 ```
 
-### Alternative: MIVisionX/rocAL
+#### Measuring the result
+
+Fill this in on your own hardware — fusing 18 library calls into one kernel is
+worth measuring, and the size of the win depends entirely on how launch-bound
+the original was:
+
+| Platform | Implementation | Inference time | Throughput |
+|----------|---------------|----------------|------------|
+| NVIDIA baseline | the vendor library (18 calls) | | |
+| AMD target | fused HIP kernel | | |
+
+**Key insights:**
+- Custom HIP kernels can beat a chain of library calls on **both** platforms —
+  which, per `cuda-hip-gap-analysis` G14, makes this a library optimisation
+  rather than a porting fix. Say which you are claiming.
+- Kernel fusion reduced memory bandwidth (6 separate buffers → 1 in-place)
+- the AMD target showed larger gains due to better L2 cache utilization
+
+#### Migration Checklist
+
+When replacing NPP with custom kernels:
+
+- [ ] Identify call patterns (multiple NPP calls on same data = fusion opportunity)
+- [ ] Profile NPP overhead (kernel launch vs compute time)
+- [ ] Write fused kernel combining operations
+- [ ] Validate numerical accuracy (±0.1% tolerance for FP32)
+- [ ] Benchmark before/after (may be faster even on CUDA)
+
+---
+
+### Production NPP Replacement Kernels (nvblox)
+
+**From nvblox 3D mapping library** - 4 production-tested HIP kernel implementations replacing NPP functions.
+
+**Test Results:** All 13 NPP replacement tests pass (10 parameterized + 3 depth preprocessing).
+
+**Source:** nvblox HIP port — `nvblox/src/sensors/hip_image_operations.hip`
+
+#### 1. nppiCompareC_32f_C1R_Ctx → compareLessThanConstantKernel
+
+```cpp
+__global__ void compareLessThanConstantKernel(
+    const float* src,
+    uint8_t* dst,
+    const int rows,
+    const int cols,
+    const float constant)
+{
+  const int col = blockIdx.x * blockDim.x + threadIdx.x;
+  const int row = blockIdx.y * blockDim.y + threadIdx.y;
+  
+  if (row < rows && col < cols) {
+    const int idx = row * cols + col;
+    dst[idx] = (src[idx] < constant) ? 255 : 0;
+  }
+}
+
+// Launch
+dim3 threads(16, 16);
+dim3 blocks((cols + 15) / 16, (rows + 15) / 16);
+hipLaunchKernelGGL(compareLessThanConstantKernel, blocks, threads, 0, stream,
+                   src, dst, rows, cols, constant);
+```
+
+#### 2. nppiDilate3x3Border_8u_C1R_Ctx → dilate3x3Kernel
+
+**Key Feature:** Uses 18×18 shared memory tile for efficient 16×16 output (handles 1-pixel border).
+
+```cpp
+__global__ void dilate3x3Kernel(
+    const uint8_t* src,
+    uint8_t* dst,
+    const int rows,
+    const int cols)
+{
+  constexpr int kTileSize = 16;
+  constexpr int kSharedSize = kTileSize + 2;  // 18x18 for 1-px border
+  
+  __shared__ uint8_t tile[kSharedSize][kSharedSize];
+  
+  // Global indices
+  const int global_col = blockIdx.x * kTileSize + threadIdx.x;
+  const int global_row = blockIdx.y * kTileSize + threadIdx.y;
+  
+  // Shared memory indices (include border)
+  const int shared_col = threadIdx.x + 1;
+  const int shared_row = threadIdx.y + 1;
+  
+  // Load center pixel
+  if (global_row < rows && global_col < cols) {
+    tile[shared_row][shared_col] = src[global_row * cols + global_col];
+  } else {
+    tile[shared_row][shared_col] = 0;
+  }
+  
+  // Load borders (simplified - full version handles all edges/corners)
+  if (threadIdx.x == 0 && global_col > 0) {
+    tile[shared_row][0] = src[global_row * cols + (global_col - 1)];
+  }
+  if (threadIdx.y == 0 && global_row > 0) {
+    tile[0][shared_col] = src[(global_row - 1) * cols + global_col];
+  }
+  // ... (similar for right and bottom borders)
+  
+  __syncthreads();
+  
+  // Compute 3x3 max (dilation)
+  if (global_row < rows && global_col < cols) {
+    uint8_t max_val = 0;
+    for (int dy = -1; dy <= 1; dy++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        uint8_t val = tile[shared_row + dy][shared_col + dx];
+        if (val > max_val) max_val = val;
+      }
+    }
+    dst[global_row * cols + global_col] = max_val;
+  }
+}
+
+// Launch
+dim3 threads(16, 16);
+dim3 blocks((cols + 15) / 16, (rows + 15) / 16);
+hipLaunchKernelGGL(dilate3x3Kernel, blocks, threads, 0, stream,
+                   src, dst, rows, cols);
+```
+
+**Performance:** Shared memory reduces global memory traffic to roughly one read per pixel,
+down from one per stencil tap.
+
+#### 3. nppiSet_32f_C1MR_Ctx → maskedSetKernel
+
+```cpp
+__global__ void maskedSetKernel(
+    float* image,
+    const uint8_t* mask,
+    const float value,
+    const int rows,
+    const int cols)
+{
+  const int col = blockIdx.x * blockDim.x + threadIdx.x;
+  const int row = blockIdx.y * blockDim.y + threadIdx.y;
+  
+  if (row < rows && col < cols) {
+    const int idx = row * cols + col;
+    if (mask[idx] > 0) {
+      image[idx] = value;
+    }
+  }
+}
+
+// Launch
+dim3 threads(16, 16);
+dim3 blocks((cols + 15) / 16, (rows + 15) / 16);
+hipLaunchKernelGGL(maskedSetKernel, blocks, threads, 0, stream,
+                   image, mask, value, rows, cols);
+```
+
+#### 4. nppiThreshold_Val_8u_C1R_Ctx → thresholdGreaterSetKernel
+
+```cpp
+__global__ void thresholdGreaterSetKernel(
+    const uint8_t* src,
+    uint8_t* dst,
+    const uint8_t threshold,
+    const uint8_t value,
+    const int rows,
+    const int cols)
+{
+  const int col = blockIdx.x * blockDim.x + threadIdx.x;
+  const int row = blockIdx.y * blockDim.y + threadIdx.y;
+  
+  if (row < rows && col < cols) {
+    const int idx = row * cols + col;
+    dst[idx] = (src[idx] > threshold) ? value : src[idx];
+  }
+}
+
+// Launch
+dim3 threads(16, 16);
+dim3 blocks((cols + 15) / 16, (rows + 15) / 16);
+hipLaunchKernelGGL(thresholdGreaterSetKernel, blocks, threads, 0, stream,
+                   src, dst, threshold, value, rows, cols);
+```
+
+#### Common Launch Pattern
+
+All nvblox NPP replacement kernels use:
+- **Block size:** 16×16 threads (256 threads/block)
+- **Grid size:** Covers full image with rounding up
+- **Stream:** Async execution via hipStream_t
+
+**Advantages over OpenCV:**
+- Lower latency (no CPU/GPU synchronization overhead)
+- Easier integration in existing kernel pipelines
+- Full control over memory access patterns
+
+---
+
+### OpenCV GPU Acceleration Options on ROCm
+
+**IMPORTANT:** OpenCV does **NOT** have a native HIP backend. The `cv::cuda::` namespace requires NVIDIA CUDA and will not work on AMD GPUs.
+
+**Available Options:**
+
+#### Option 1: OpenCV CPU-Only (Simplest)
+
+```cpp
+#include <opencv2/opencv.hpp>
+
+// All operations run on CPU
+cv::Mat src = cv::imread("image.jpg");
+cv::Mat dst;
+cv::resize(src, dst, cv::Size(640, 480));
+cv::threshold(src, dst, 128, 255, cv::THRESH_BINARY);
+```
+
+**Pros:** Works everywhere, no GPU required  
+**Cons:** Slower than GPU for large images
+
+---
+
+#### Option 2: OpenCV OpenCL Backend (T-API)
+
+OpenCV's Transparent API (T-API) uses OpenCL, which works on AMD GPUs:
+
+```cpp
+#include <opencv2/core/ocl.hpp>
+#include <opencv2/opencv.hpp>
+
+// Enable OpenCL (uses AMD GPU via ROCm OpenCL)
+if (!cv::ocl::haveOpenCL()) {
+    std::cerr << "OpenCL not available" << std::endl;
+}
+cv::ocl::setUseOpenCL(true);
+
+// Use UMat instead of Mat for GPU operations
+cv::UMat src, dst;
+src = cv::imread("image.jpg").getUMat(cv::ACCESS_READ);
+
+// Operations automatically run on GPU when using UMat
+cv::resize(src, dst, cv::Size(640, 480));
+cv::threshold(src, dst, 128, 255, cv::THRESH_BINARY);
+
+// Download result
+cv::Mat result = dst.getMat(cv::ACCESS_READ);
+```
+
+**Build OpenCV with OpenCL:**
+```bash
+cmake -DWITH_OPENCL=ON -DWITH_CUDA=OFF ..
+make -j$(nproc)
+```
+
+**Pros:** GPU-accelerated, works on AMD via ROCm OpenCL  
+**Cons:** Limited function coverage, some overhead vs custom kernels
+
+---
+
+#### Option 3: Custom HIP Kernels (Recommended for Performance)
+
+Use production-tested NPP replacement kernels (see above) or write custom HIP kernels:
+
+```cpp
+// Example: Custom resize kernel (bilinear)
+// See "Production NPP Replacement Kernels" section above for complete implementations
+hipLaunchKernelGGL(resizeBilinearKernel, blocks, threads, 0, stream,
+                   src, dst, src_rows, src_cols, dst_rows, dst_cols);
+```
+
+**Pros:** Best performance, full control, no CPU/GPU sync  
+**Cons:** Requires writing kernel code
+
+---
+
+### MIVisionX/rocAL (AMD's Computer Vision Library)
 
 For comprehensive image processing pipelines:
 
@@ -692,6 +1104,33 @@ cmake .. && make -j$(nproc)
 - vxResizeImage, vxColorConvert equivalents
 - Batch processing optimizations
 - Integration with ML inference pipelines
+
+---
+
+## S40: Local helper_math.h Detection (Pitfall)
+
+**CRITICAL:** Before running hipify-perl, check if the project has its own local `helper_math.h` with vector math functions.
+
+**Problem:** hipify-perl may incorrectly rewrite local `#include "helper_math.h"` to HIP equivalents, breaking builds when the local header contains project-specific vector operations.
+
+**Detection pattern:**
+```bash
+# Check for local helper_math.h before hipification
+find . -name "helper_math.h" -type f
+```
+
+**If found:**
+1. Note the location and includes that reference it
+2. Run hipify-perl normally
+3. **After hipification**, restore the local includes:
+   ```bash
+   # Restore local helper_math.h includes
+   find . -name "*.hip" -exec sed -i 's|#include <hip/helper_math.h>|#include "helper_math.h"|g' {} \;
+   ```
+
+**Real-world example:** cuRobo had local `helper_math.h` with custom `make_float4`, `operator+` overloads for vector types. hipify-perl changed these to HIP includes, breaking compilation until manually restored.
+
+**When NOT needed:** If the project uses NVIDIA's CUDA samples `helper_math.h`, you can let hipify convert it to HIP equivalents.
 
 ---
 
@@ -1409,7 +1848,7 @@ hipMemcpyAsync(dst, src, size, hipMemcpyDeviceToDevice, stream);
 hipStreamSynchronize(stream);
 ```
 
-**Option B: Cooperative groups memcpy_async (ROCm 6.0+)**
+**Option B: Cooperative groups memcpy_async (current ROCm)**
 ```cpp
 #include <hip/hip_cooperative_groups.h>
 namespace cg = cooperative_groups;
@@ -1522,3 +1961,155 @@ Note: rocSLAM is faster due to simpler gradient kernel (3 ops vs 14 ops).
 ### Effort
 
 AI-assisted: ~1 day for full kernel file adaptation
+
+---
+
+# Host-Side Runtime Cost: A Faithful Port Inherits the Source's API Assumptions (S186–S188)
+
+hipify translates runtime calls one-to-one and correctly. What it cannot
+translate is the **cost model** the source was written against. A port that is
+instruction-for-instruction faithful can still be markedly slower because the original
+was tuned on a runtime where a given call was nearly free.
+
+Every kernel-level check — occupancy, registers, LDS, ISA, grid mapping, reuse
+distance — comes back clean for these, because no kernel is implicated.
+
+---
+
+## S186: Per-Call Runtime API Cost Must Be Re-Priced on the Target
+
+### Detection
+
+For each hot path, count **how many runtime API calls happen per unit of work**,
+not how much work happens. Flag any loop that, per iteration, issues:
+
+| call family | why it is suspect |
+|---|---|
+| `*StreamBeginCapture` / `*StreamEndCapture` / `*GraphInstantiate` / `*GraphExecUpdate` | ROCm's capture/update machinery measured materially costlier than CUDA's (S187) |
+| `*MemsetAsync` / `*MemcpyAsync` of **small** buffers | a 4-byte memset is pure call overhead, and it is not free on either runtime |
+| `*StreamCreate*` / `*StreamDestroy` | expensive enough to dominate a short hot path — measure before looping over it |
+| `*EventCreate` / `*EventDestroy` | same shape |
+
+```bash
+# count API calls inside the timed region, per iteration
+grep -nE 'hip(StreamBeginCapture|StreamEndCapture|GraphExecUpdate|GraphInstantiate|\
+MemsetAsync|MemcpyAsync|StreamCreate|StreamDestroy|EventCreate|EventDestroy)' hot_path.hip
+```
+
+### The Warning That Matters
+
+> **A CUDA kernel's cost model can be dominated by host-side runtime calls
+> rather than device work, and those calls do not cost the same on ROCm.**
+
+### Rule of Thumb
+
+> Anything whose total is only tens of microseconds is likely API-bound rather
+> than compute-bound, and should be decomposed before it is attributed.
+
+Use the minimal-payload decomposition in `cuda-hip-gap-analysis` G12 to split
+machinery from payload.
+
+### The Worked Case
+
+A bundle-adjustment test showed the AMD target behind the baseline and was
+investigated as a kernel problem. It is not one. Build the four probes of
+`cuda-hip-gap-analysis` G12 and fill in:
+
+| probe | AMD target | NVIDIA baseline | ratio |
+|---|---:|---:|---:|
+| wrapped, real payload — what the test times | | | |
+| same work, no graph wrapper | | | |
+| wrapper, 1-node minimal payload | | | |
+| that node's payload alone | | | |
+
+In the originating case the ratio **rose** as the payload shrank, which is the
+signature of a machinery cost rather than a kernel cost.
+
+**The kernel is a minor term.** A float-atomics fix that transformed a sibling
+test did **nothing** here — inside the noise band. And the result reads as
+*"AMD is slower at bundle adjustment"*, which is false: across the same test
+table the AMD target **wins the majority**, including every image and
+convolution case.
+
+*Scope: the AMD target / the ROCm release under test vs the NVIDIA baseline / the CUDA toolkit, wave32. AMD clocks could not
+be pinned; min-of-7x100 mitigates, but the absolute microsecond figures are a
+floor, not a specification. One library.*
+
+---
+
+## S187: Capture-Per-Call Defeats the Purpose of Graphs, and ROCm Punishes It Harder
+
+### Detection Pattern
+
+A graph wrapper whose *steady-state* path re-records the graph on every call:
+
+```cpp
+} else {                                          // the STEADY-STATE path
+    cudaStreamBeginCapture(s, mode_);
+    lambda(s);                                    // re-records: 2 memsets + 1 kernel
+    cudaStreamEndCapture(s, &graph_);
+    cudaGraphExecUpdate(instance_, graph_, &updateResultInfo);
+}
+cudaGraphLaunch(instance_, s);
+```
+
+hipify has **nothing to flag** here — `cudaStreamBeginCapture` →
+`hipStreamBeginCapture`, one-to-one and correct. It compiles clean, results are
+right, all tests pass.
+
+### What To Do
+
+1. **Determine whether the captured parameters actually change between calls.**
+   If they do not, **capture once and replay** — cheaper on both vendors, and it
+   removes the ROCm penalty entirely.
+2. If they do change, the graph is buying less than it appears to. Price it
+   against a plain stream-launch path before keeping it.
+3. **Record it as an upstream design issue, not a porting defect.** The port
+   cannot fix this without diverging from upstream, and a port review that calls
+   it a port bug is wrong.
+
+`cudaGraphExecUpdate` exists so an existing exec can be re-pointed at changed
+parameters, so re-capturing is not *wrong* — but it pays capture cost every
+iteration, and ROCm's capture path measured materially costlier than CUDA's.
+Stripping the payload from a 1-node graph isolates that machinery cost — see
+`cuda-hip-gap-analysis` G12.
+
+**What this does NOT establish.** Replay-only cost was never isolated. What was
+measured is **capture + exec-update + launch**. No claim is made about
+`hipGraphLaunch` itself, and "graph replay is slow on ROCm" does not follow.
+
+*Seen in: cuVSLAM `GPUGraph::launch`.*
+
+---
+
+## S188: Dynamic Shared-Memory Ceilings Differ Between the Two Runtimes
+
+**The difference.** 64 KB of dynamic shared memory per block was **accepted by
+HIP** and **rejected by CUDA**, which caps at 48 KB without an explicit opt-in:
+
+| | CUDA | HIP / gfx11 |
+|---|---|---|
+| default dynamic shared memory per block | **48 KB** | up to the 64 KB LDS cap |
+| raising it | `cudaFuncSetAttribute(k, cudaFuncAttributeMaxDynamicSharedMemorySize, n)` | **no opt-in exists** — 64 KB is the hard cap (S124) |
+
+**Why it bites.** Upstream code carries an opt-in dance for CUDA's benefit —
+cuRobo has `max_shared_base = 48000` together with an `isVoltaPlus` check. A
+port that "simplifies" that logic away, reasoning that HIP does not need it,
+**will behave differently on the two vendors**: the HIP build silently accepts an
+allocation the CUDA build rejects at launch, so the two backends run different
+configurations and any cross-vendor comparison is measuring different code.
+
+**What to do.** Keep upstream's opt-in path intact and guard it, rather than
+deleting it:
+
+```cpp
+#if !defined(__HIP_PLATFORM_AMD__)
+    cudaFuncSetAttribute(kernel,
+                         cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
+#endif
+```
+
+and assert the same `bytes` on both backends so a divergence is a build error
+rather than a silent configuration difference.
+
+*Seen in: cuRobo `kernel_lbfgs_step_shared_memory`.*

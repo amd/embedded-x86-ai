@@ -371,7 +371,7 @@ int value = NO_VALUE;
 
 ```bash
 # No special flags needed
-hipcc -I. --offload-arch=gfx1151 -o sample sample.hip
+hipcc -I. --offload-arch=$GPU_ARCH -o sample sample.hip
 
 # Thrust/rocThrust is header-only
 ```

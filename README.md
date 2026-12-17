@@ -12,7 +12,7 @@ Tutorials, demos, workshops, and enablement material for AI development with ROC
 
 | Name | Description |
 |------|-------------|
-| [cuda-to-hip-porting](skills/) | Claude Code skills for CUDA-to-HIP porting: port the code, test each change, benchmark the result, and attribute a cross-vendor gap |
+| [skills](skills/) | Claude Code skills for CUDA-to-HIP porting: port, test, benchmark, and attribute performance gaps. See [QUICKSTART.md](skills/QUICKSTART.md) to get started. |
 
 ## Workshops
 

@@ -5811,3 +5811,75 @@ The failing scenario is each time
 VS Code's source says; a way to bring the microphone of the user's computer
 to the kernel's machine as a sound device over the SSH connection, which
 was named to the user and not researched.
+
+<a id="t-2026-12-17-voice-table-typed-and-spoken"></a>
+## 2026-12-17 — The 30 sentences of the removed voice notebook, typed and spoken, on the real Gemma
+
+Commit `3ccec98` removed `notebooks/voice_control_test.ipynb`. Its section 5
+asked Gemma the 30 sentences of the voice table (the 21 of
+`examples.CASES` and the 9 more of `examples.CLIENT_CASES`) typed and in the
+synthetic voice, and no test did that. Two tests now do, one typed and one
+spoken (committed in `3cd3f20`). Of the notebook's other two checks, a second
+server on the same port was already a test in `tests/test_voice_commands.py`,
+and commit `3ccec98` added the missing-microphone test there.
+
+**Who made the sound.** The spoken sentences are recordings of
+LFM2.5-Audio-1.5B, Liquid AI's text-to-speech model, in its voice "US male"
+(`voice_recordings/speaker/`, 16 kHz, one channel). No person spoke them. The
+test prints the voice's provenance from `SyntheticVoice.recorded()`:
+`model LFM2.5-Audio-1.5B`, `voice US male`, `peak 0.5`, `lead_s 0.5`,
+`clip_s 4.5`. The file of the one sentence that is a known miss,
+`voice_recordings/speaker/grab-the-bottle-and-hand-it-to-me.wav`, is 16 kHz,
+one channel, 16 bits, 1.521 s, peak 0.5, RMS 0.069, with speech from 0.000 s
+to 1.514 s.
+
+**The tests.** `tests/test_gemma_voice_table_integration.py` (typed; the match
+rule is now `matches(...)`, which the spoken test uses too) and
+`tests/test_gemma_voice_table_spoken_integration.py` (new). Each starts its own
+Gemma server on the runner's port 8083, on the NPU and on the integrated
+graphics. A sentence is right when the command is the table's and, for a
+pick, the object and the place where the table names one. One sentence is a
+known miss in the spoken test and is printed every run; every other miss
+fails the test.
+
+| Run, on the working tree after `3ccec98` with the two test files | Time, exit status | Command | Tests | Passed | Failed |
+|---|---|---|---:|---:|---:|
+| `spoken-test-20261217-2310` (tmux) | 130.39 s in pytest, exit 0 | `PYTHONPATH=src:tests timeout --foreground 270 .venv/bin/python -m pytest tests/test_gemma_voice_table_integration.py tests/test_gemma_voice_table_spoken_integration.py -v --tb=short -rA -s -p no:cacheprovider` (`/tmp/spoken-test-20261217-2310.log`) | 4 | 4 | 0 |
+
+| The 30 sentences | NPU | Integrated graphics |
+|---|---:|---:|
+| Typed, right | 30 of 30 | 30 of 30 |
+| Spoken, right | 29 of 30 | 29 of 30 |
+
+The one spoken miss is the same on both: "grab the bottle and hand it to me"
+is heard in full (`heard 'grab the bottle and hand it to me'`) and answered
+`grip`, where typed it gives `pick_place 'bottle'`. Every word of the sentence
+is in Gemma's transcript, so the decision on the sound differs from the
+decision on the text. Why is not measured. The earlier measurement of the
+spoken table (`/tmp/so101-spoken-table/spoken-table-20261217-2241-{npu,igpu}.log`,
+29 of 30 on each) gave the same miss. Not measured: whether the codec's frame
+budget for this sentence (70 frames, `make_voice.frame_budget`) trimmed the
+tail of the recording.
+
+Seconds per request, typed then spoken, from the log of this run: NPU typed
+0.63 to 2.00, spoken 1.23 to 2.56; integrated graphics typed 0.14 to 0.51,
+spoken 0.26 to 0.62.
+
+**Time limits.** The run was projected at 131 s (`55.84 + 59.15 + 15.74 =
+130.73 s`, rounded up: the typed run measured earlier that day at 55.84 s,
+and the spoken run's start, warm-up and 30 requests, 59.15 s on the NPU and
+15.74 s on the integrated graphics) and took 130.39 s. The typed test's limits
+are twice a one-request projection per backend (140 s on the NPU, 50 s on the
+integrated graphics); the spoken test's limits are twice the measured
+full-table time per backend (119 s on the NPU, 32 s on the integrated
+graphics).
+
+**The spoken test can fail.** A copy outside the repository
+(`/tmp/so101-mutation-spoken/test_mutant_spoken.py`) with the known-miss list
+empty, on the integrated graphics: 1 test, 0 passed, 1 failed, exit 1, with
+`[('grab the bottle and hand it to me', 'grip')]` (`/tmp/mutant-spoken-20261217-2320.log`,
+18.15 s in pytest).
+
+**Not measured.** Why the sound of that one sentence gives `grip`. A person's
+voice. Any sentence outside the 30. The user's demo on port 8082 kept running
+and was not touched.

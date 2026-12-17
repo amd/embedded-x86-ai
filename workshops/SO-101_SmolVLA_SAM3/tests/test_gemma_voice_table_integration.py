@@ -9,7 +9,7 @@ command; for a pick the object too, and the place where the table names one. Eve
 Time limits, measured on this machine on 2026-12-17 with one request per backend (a cold start, the warm-up,
 then one typed sentence): npu 4.28 s start, 4.26 s warm-up, 2.01 s per request; igpu 6.79 s start, 1.67 s
 warm-up, 0.52 s per request. Projected for 30 sentences: npu 4.28 + 4.26 + 30 x 2.01 = 68.8 s, limit 140 s
-(2 x the projection, rounded up); igpu 6.79 + 1.67 + 30 x 0.52 = 24.2 s, limit 50 s (2 x, rounded up).
+(2 x the projection, rounded up); igpu 6.79 + 1.67 + 30 x 0.52 = 24.1 s, limit 50 s (2 x, rounded up).
 
 A backend that is not set up is skipped with what is missing (scripts/setup_voice.sh); anything else that goes
 wrong fails.
@@ -44,15 +44,19 @@ def _table() -> list[tuple[str, str, str, str | None]]:
 TABLE = _table()
 
 
-def _right(got: ParsedCommand, command: str, obj: str, place: str | None) -> bool:
-    """The command; for pick_place also the object, and the place where the table names one."""
-    if got.intent.value != command:
+def matches(got_command: str, got_object: str, got_place: str, command: str, obj: str, place: str | None) -> bool:
+    """The command; for pick_place also the object, and the place where the table names one.
+
+    The one match rule of the table; the spoken test (test_gemma_voice_table_spoken_integration.py) uses it too."""
+    if got_command != command:
         return False
     if command != "pick_place":
         return True
-    return examples.same(got.params.get("object", ""), obj) and (
-        place is None or examples.same(got.place, place)
-    )
+    return examples.same(got_object, obj) and (place is None or examples.same(got_place, place))
+
+
+def _right(got: ParsedCommand, command: str, obj: str, place: str | None) -> bool:
+    return matches(got.intent.value, got.params.get("object", ""), got.place, command, obj, place)
 
 
 @pytest.mark.parametrize(

@@ -3,113 +3,101 @@ Copyright (C) 2026, Advanced Micro Devices, Inc. All rights reserved.
 SPDX-License-Identifier: MIT
 -->
 
-# cuda-to-hip-porting: Quickstart — Your First Port in 10 Minutes
+# cuda-to-hip-porting: Quickstart
 
-This walks through porting a simple CUDA project (like `vectorAdd`) to HIP using the
-`cuda-to-hip-porting` Claude Code skill.
+This guide covers the porting-specific details: what results to expect, how to
+verify, when to profile, and what to do when hipify is not enough.
 
-## Prerequisites
+For the basic port prompt and an overview of all four skills, start with
+[skills/QUICKSTART.md](../../../../QUICKSTART.md).
 
-- `claude` (Claude Code) installed and authenticated.
-- `nvcc` available (or a CUDA Docker image — see `skills/cuda-to-hip-porting/reference/docker-setup.md`).
-- `hipcc` available (or a ROCm Docker image — same file).
-- The `cuda-to-hip-porting` skill installed to `~/.claude/skills/` (see the top-level README).
-- **For the AMD target:** a current ROCm release is required — earlier versions crash at runtime.
-- A CUDA project to port (your own, or download NVIDIA CUDA Samples from https://github.com/NVIDIA/cuda-samples)
+---
 
-## 1. Profile first
-
-```bash
-python3 skills/cuda-to-hip-porting/scripts/profile_cuda_project.py /path/to/your/cuda/project
-```
-
-You'll see which NVIDIA libraries, CUDA features, and tech-plan gaps are present.
-For a simple project like `vectorAdd`, expect: 1 CUDA file, no libraries, zero gaps.
-
-## 2. Ask Claude Code to do the port
-
-From your CUDA project directory, start `claude` and paste a prompt from
-`reference/cuda-to-hip-porting-example-prompts.md` (use Prompt A for a first port).
-
-**For simple single-file projects** (like vectorAdd):
-- Use Prompt A — standard workflow
-- The skill will run hipify, apply manual rewrites, build, and verify
-
-**For multi-file projects** (50+ files):
-- Complete the CRITICAL SETUP CHECKLIST first (see `skills/cuda-to-hip-porting/SKILL.md`)
-- Use Prompt H — includes parallelization and realistic expectations
-- Process ALL files in parallel
-- Kernel-only files failing to build is NORMAL and EXPECTED
-
-The skill will:
-
-1. [Optional] Profile to understand scope
-2. Complete setup checklist (hip_helper.h, Common/*.h, Docker permissions)
-3. Run `hipify-perl` (parallel for large projects)
-4. Read warnings and apply manual rewrites
-5. Build with `hipcc` (realistic expectations: 5–10% standalone, 40–50% CMake)
-6. Run and compare output against CUDA baseline
-
-For simple projects, no manual rewrites are needed — it's pure hipify.
-
-## 3. Verify
-
-### Native (if you have both GPUs)
+## Step 1 — Open Claude Code and start the port
 
 ```bash
 cd /path/to/your/cuda/project
-nvcc yourfile.cu -o yourfile_cuda    # builds on NVIDIA host
-hipcc yourfile.hip -o yourfile_hip   # builds on AMD host
-mkdir -p ./tmp_output
-./yourfile_cuda > ./tmp_output/out_cuda.txt
-./yourfile_hip  > ./tmp_output/out_hip.txt
-diff ./tmp_output/out_cuda.txt ./tmp_output/out_hip.txt && echo OK
+claude
 ```
 
-### Docker (Auto-detect GPU)
+Use the port prompt from [skills/QUICKSTART.md](../../../../QUICKSTART.md). For
+large projects (50+ files), add: *"Process all .cu files in parallel."*
 
-**IMPORTANT**: Always use `--user $(id -u):$(id -g)` to avoid permission errors:
+---
 
-```bash
-docker run --rm --user $(id -u):$(id -g) \
-    --device=/dev/kfd --device=/dev/dri --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
-    -v $(pwd):/workspace -w /workspace \
-    rocm/dev-ubuntu-24.04:latest bash -c '
-        GPU=$(rocminfo 2>/dev/null | grep -m1 -oE "gfx[0-9a-f]+")
-        if [ -n "$GPU" ]; then
-            hipcc -I. --offload-arch=$GPU -w -o vectorAdd_hip vectorAdd.hip && ./vectorAdd_hip
-        else
-            hipcc -I. -c -w -o vectorAdd.o vectorAdd.hip
-            echo "Compile-only (no GPU detected)"
-        fi
-    '
-```
+## Step 2 — Review what Claude reports
 
-**Note:** the AMD target requires a current ROCm release. See `skills/cuda-to-hip-porting/reference/docker-setup.md` for details.
+Claude summarizes three numbers. Know what to expect:
 
-## 4. Move up the difficulty curve
+| Metric | Typical result | What it means |
+|--------|---------------|---------------|
+| Files converted | 95–100% | hipify handles almost everything |
+| Standalone builds | 5–10% | Only files that contain `main()` link on their own — normal |
+| CMake / multi-file builds | 40–50% | The right way to build most projects |
 
-Use NVIDIA CUDA Samples (https://github.com/NVIDIA/cuda-samples) to practice:
+If a file fails to link with "undefined reference to main", that is expected for kernel-only
+files — not a gap in the port.
 
-| Sample Type | Difficulty | Key Skills |
-|-------------|------------|------------|
-| vectorAdd, matrixMul | Trivial | S1, S2 (pure hipify) |
-| cuBLAS samples | Easy | + S11, S18 (library linking, wave-size) |
-| Cooperative groups | Medium | + S8, S10 (wave64 adaptation, PTX) |
-| WMMA/Tensor Core | Hard | + S25 (hipify translates zero WMMA code) |
+---
 
-Start with simple runtime API samples, then try library samples. WMMA samples
-require full manual rewrite — hipify produces no useful output for Tensor Core code.
+## Step 3 — Verify the output matches
 
-## 5. Read what the skill knows
+Ask Claude to run both the CUDA and HIP binaries and diff the output:
 
-Open `skills/cuda-to-hip-porting/SKILL.md` and the files under `reference/`. The
-recipes there are the actual knowledge you're transferring — the AI prompts just drive them.
+> Run the original CUDA binary and the new HIP binary on the same small input,
+> capture both outputs, and show me any differences.
 
-| Reference File | Contents |
-|----------------|----------|
-| `api-rewrites.md` | S1–S56 skills, manual rewrite patterns |
-| `troubleshooting.md` | 25+ error fixes |
-| `docker-setup.md` | Container setup, the AMD target current ROCm |
-| `build-commands.md` | nvcc/hipcc flags, architecture mapping |
-| `hipify-workflow.md` | hipify-perl vs hipify-clang |
+If you only have an AMD machine (no NVIDIA GPU), ask Claude to verify the HIP
+output against the CPU reference:
+
+> Run the HIP binary on the AMD GPU and compare the output against the CPU
+> reference implementation to confirm correctness.
+
+---
+
+## When to profile first (optional)
+
+If the project is unfamiliar or large, ask Claude to assess it before porting.
+This tells you upfront whether the port is straightforward (hipify only) or
+whether parts will need a manual rewrite (WMMA, inline PTX, TMA-class kernels).
+
+> Before porting, profile this project with the cuda-to-hip-porting skill and
+> tell me: which NVIDIA libraries it uses and their AMD equivalents, which CUDA
+> features are present, any blockers that cannot be converted automatically, and
+> your difficulty estimate (trivial / moderate / hard / research-grade).
+
+Skip this for simple projects. For anything with 20+ files or unfamiliar
+dependencies, the two-minute profile saves a longer debugging session later.
+
+---
+
+## When something goes wrong
+
+**Ask Claude to explain and fix it.** The skill has 186 documented patterns
+covering the most common errors. Rather than reading the error yourself, tell Claude:
+
+> This build error appeared — explain what pattern applies and fix it.
+
+If Claude seems stuck, the most reliable recovery prompt is:
+
+> Stop. Re-read the cuda-to-hip-porting skill's reference/api-rewrites.md,
+> tell me which recipe applies here, then apply it.
+
+---
+
+## Harder projects: when hipify is not enough
+
+Some CUDA code — CUTLASS/CuTe, TMA-class kernels, inline PTX, WMMA — cannot be
+translated by hipify. Claude will tell you if this applies. For those cases, the
+port becomes a rewrite of the same algorithm using AMD equivalents (rocWMMA,
+explicit LDS, `__syncthreads`). Ask Claude:
+
+> The triage says this file needs a rewrite, not hipify. Use the Track B rewrite
+> path in the cuda-to-hip-porting skill to port it.
+
+---
+
+## Going further
+
+For correctness testing, benchmarking, and gap attribution after a successful
+port, see [skills/QUICKSTART.md](../../../../QUICKSTART.md).

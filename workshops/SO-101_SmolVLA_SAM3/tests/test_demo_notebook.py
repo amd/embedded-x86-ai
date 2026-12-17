@@ -106,7 +106,7 @@ import json, time, urllib.request
 from so101_smolvla_sam3.demo_console import voice_state
 def _first_picture():
     # What a page gets that connects to the demo's picture now: the notebook's own output, and a
-    # second one for the notebook moved into another editor window (one bounded read each).
+    # second one for a page that draws the output later, as JupyterLab's page loaded again (one bounded read each).
     with urllib.request.urlopen(view.page.base + "/picture", timeout=10) as stream:
         # The stream begins with the line that separates two parts and a part's head; the picture is
         # what stands before the next such line.
@@ -215,8 +215,9 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
     live = _printed(live_cell)
     # This kernel is not one of the notebooks' server: it listens to this machine's microphone, which has to open.
     assert HOW_TO_SPEAK[""] in live, live
-    # What the live cell shows is an ordinary output that points at the demo's own page, and no cell
-    # shows a notebook widget: a widget is gone when the notebook is moved into another window.
+    # This kernel was not started by VS Code or Cursor (tests/conftest.py takes their variables out of the
+    # environment), so what the live cell shows is an ordinary output that points at the demo's own page,
+    # and no cell shows a notebook widget. tests/test_demo_view_in_an_editors_kernel.py has the editor's kernel.
     shown = "".join(
         "".join(output["data"].get("text/html", "")) for output in live_cell["outputs"]
         if output["output_type"] == "display_data"
@@ -250,7 +251,7 @@ def test_run_all_leaves_the_demo_running_with_a_live_microphone_and_the_button_s
     assert microphone["panel"] in ("listening", "hearing you", "asking Gemma..."), microphone
     assert microphone["overflows"] == 0, microphone
     assert microphone["gemma_answers"] and not microphone["stop_pressed"], microphone
-    # The picture reaches a page that connects, and a second one (the notebook in another window).
+    # The picture reaches a page that connects, and a second one (a page that draws the output later).
     assert microphone["pages_given_the_picture"] == [True, True], microphone
     # The live cell run again opens no second microphone.
     assert microphone["listening_again"] is True and microphone["the_same_listener"] is True, microphone

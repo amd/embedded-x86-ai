@@ -405,7 +405,8 @@ def test_what_stands_between_two_frames_is_sent_with_the_frame_before_it_not_wit
 
 
 def test_the_picture_reaches_every_page_that_connects_also_one_that_connects_later():
-    """The notebook moved into another window: its new page connects while the demo runs, and is
+    """A page that draws the HTML output later (JupyterLab's page loaded again, a second browser tab):
+    it connects while the demo runs, and is
     sent the newest picture at once, without anything having to change first."""
     from so101_smolvla_sam3.demo_view import DemoView
 
@@ -441,7 +442,8 @@ def test_the_text_box_and_the_buttons_act_through_the_page_and_a_wrong_address_d
     view = DemoView(session, fps=50.0)
     try:
         view.show()
-        # What the cell shows asks this page and uses no notebook widget.
+        # The HTML output, which every kernel shows that VS Code or Cursor did not start, asks this page
+        # and uses no notebook widget (tests/test_demo_view_in_an_editors_kernel.py has the editor's kernel).
         page = view.html()
         assert f'<img src="{view.page.base}/picture"' in page and "widget" not in page
         assert all(view.page.url(action) in page for action in ("new_layout", "stop"))

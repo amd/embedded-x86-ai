@@ -204,7 +204,12 @@ tests share it. `notebooks/run_notebooks.sh` runs `make setup` and opens
 JupyterLab; `tests/test_demo_notebook.py` runs the notebook against the real
 Gemma, SAM 3 and SAPIEN.
 
-The picture, the text box and the buttons are no notebook widgets. A small
+The live cell shows the picture, the text box and the buttons in one of two
+ways: in JupyterLab as an ordinary output that asks a server inside the
+kernel, and in a kernel that VS Code or Cursor started as notebook widgets
+(the paragraph after the next one).
+
+In JupyterLab they are no notebook widgets. A small
 server inside the notebook's kernel (`src/so101_smolvla_sam3/demo_page.py`, on
 127.0.0.1 only, its address guarded by a random token) streams the picture,
 each frame pushed when it is drawn and followed at once by the line that
@@ -214,14 +219,9 @@ the engine of Chrome and of the notebook page of VS Code and Cursor, at that
 head; until 2026-12-16 both came with the next frame, every picture showed
 one frame late, and the last one, the one that says "stopped", never
 showed), and takes the typed command and the buttons; the cell shows an ordinary output that points
-at it. So the demo
-stays on the screen, and usable, when the notebook is moved into another
-editor window: the editor draws the output again there and it connects again.
-(Widgets do not: the Jupyter extension of VS Code and Cursor never loads them
-from a running kernel, and until 2026-12-01 the picture and the "stop
-everything" button vanished on such a move while the demo ran on.) Running
-the live cell a second time is safe: it shows the same picture again and
-opens no second microphone.
+at it. Running
+the live cell a second time is safe, in JupyterLab and in the editor: it
+shows the same picture again and opens no second microphone.
 
 That server's address, 127.0.0.1, is the machine the kernel runs on, and a
 browser on another computer does not reach it there (2026-12-16: JupyterLab
@@ -231,10 +231,47 @@ started in a terminal of an editor connected over SSH; the live view showed
 asks JupyterLab's own server for the picture and the actions, and that server
 passes them on (`DemoPageRelay` in `src/so101_smolvla_sam3/notebook_server.py`,
 for a signed-in user only). A browser on another computer therefore needs the
-one port it already shows JupyterLab through. In the notebook page of VS Code
-or Cursor the output asks the kernel's server itself; with the editor
-connected to another machine, the editor has to forward that server's port to
-yours, which was not tried here.
+one port it already shows JupyterLab through.
+
+In a kernel that VS Code or Cursor started, the live cell shows the same
+picture, text box, buttons and line of example commands as notebook widgets
+(`DemoView.widgets` in `src/so101_smolvla_sam3/demo_view.py`: an `Image`, a
+`Text` and two `Button` of `ipywidgets`), and the stop cell shows a widget
+button. The editor's Jupyter extension carries widgets between the kernel and
+the notebook page over the kernel's own connection. They open no port, so
+they are the same with the editor's window on the kernel's machine and on
+another computer. The kernel's server is not asked there, because the
+editor's notebook page runs on the computer of the editor's window, and
+127.0.0.1 in that page is that computer (2026-12-17, Cursor connected to the
+kernel's machine over SSH: the live view showed "The picture does not reach
+this page"; the picture's address answered on the kernel's machine and was
+refused in Cursor's browser, `ERR_CONNECTION_REFUSED`). The makers of the
+editor and of its Jupyter extension give this way
+([vscode-jupyter issue 11368](https://github.com/microsoft/vscode-jupyter/issues/11368)):
+"it's not safe to rely on automatic port forwarding for programmatic access
+to forwarded ports", and "With IPyWidgets, there are no custom ports open,
+IPyWidgets communicate over the Jupyter protocol". The demo takes a kernel
+for the editor's when its environment holds `VSCODE_CWD` or `VSCODE_PID` and
+the notebooks' server does not relay it (`by_kernel_connection` in
+`src/so101_smolvla_sam3/demo_page.py`); Panel reads the same two variables
+to know that VS Code started a kernel. Four things differ there from
+JupyterLab:
+
+- After the notebook was moved into another editor window, the picture, the
+  text box and the buttons are gone in it while the demo runs on (the
+  extension loads widgets from the notebook, never from a running
+  kernel): run the live cell and the stop cell again.
+- A command typed, or a button pressed, while another cell runs is taken
+  when that cell has ended. The picture goes on meanwhile.
+- The text box sends its text at Enter, and also when the box is left with
+  a text in it.
+- Every picture drawn, up to 10 a second, is sent to the notebook page; the
+  kernel's server sends a slow connection the newest picture only.
+
+Not measured: that VS Code or Cursor draws these widgets.
+`tests/test_demo_view_in_an_editors_kernel.py` starts a kernel with
+`VSCODE_CWD` set and reads what that kernel sends to a notebook page; no
+editor runs in it.
 
 Whose microphone the demo listens to is decided once, when the live cell
 calls `stack.listen()`, and holds until the stop (`DemoStack.listen` in
@@ -307,8 +344,9 @@ into JupyterLab's terminal. A browser gives a page its microphone in a
 secure context only: `http://localhost`, the address of a forwarded port,
 is one; the machine's name or address with `http://` is not. In the
 notebook page of VS Code or Cursor no browser's microphone is asked for
-(that page's policy allows an output images only), and a person at another
-computer types.
+(the widgets there carry no sound, and that page's policy allows an output
+images only), and a person at another computer types, or uses the JupyterLab
+of `notebooks/run_notebooks.sh`.
 
 Measured with the start described here and a stand-in for Gemma
 (2026-12-16, `tests/test_browser_microphone_device.py`): the recorded
@@ -656,7 +694,13 @@ passed, 21 skipped, the same expected failure, none failed, in 923 s.
 Skipped in both: 11 tests of the `igpu` voice backend, whose
 `llama-server` `make setup` does not build while `backend = "npu"`, and 10
 tests of the utilization table, which need that machine's thresholds in
-`tests/utilization_machines.py`.
+`tests/utilization_machines.py`. One test file was added after the run of
+2026-12-17, `tests/test_demo_view_in_an_editors_kernel.py` (8 tests,
+described below); the suite collects 635 tests in 55 test files with it and
+was not run whole since. The new file ran with the fifteen other test files
+that need no model
+([the ledger](TESTING_LEDGER.md#t-2026-12-17-the-live-view-in-an-editors-kernel)):
+333 tests, 333 passed, none failed, in 216 s.
 
 The demo notebook is run in two situations, because on 2026-12-16 it failed
 twice for a person at another computer while its one test passed
@@ -736,6 +780,25 @@ microphone, a person's voice at a real microphone, JupyterLab's drawing of a
 cell's output (the tests put the output's HTML into JupyterLab's page), a
 browser other than Firefox and Chromium, and a browser on another computer
 than the kernel's.
+
+Since 2026-12-17 `tests/test_demo_view_in_an_editors_kernel.py` has the live
+view in a kernel that VS Code or Cursor started
+([the ledger](TESTING_LEDGER.md#t-2026-12-17-the-live-view-in-an-editors-kernel)).
+It starts a kernel of its own with `VSCODE_CWD` in its environment, runs the
+live cell and the stop cell on a stand-in session, and reads the messages the
+kernel sends to a notebook page: the cell has to show widgets and no output
+that names the kernel's server; the image widget has to hold the demo's
+picture, and after "stop" the one that says "stopped"; a text entered in the
+box, as the page sends it, has to be taken as a command and the box emptied;
+"new layout", "stop" and "stop everything" have to act, the last one once.
+Five more cases set an environment in the test's own process, show the live
+view and the stop control there, and read which of the two ways each is shown:
+widgets with `VSCODE_CWD` and with `VSCODE_PID`, the HTML output with
+`VSCODE_IPC_HOOK_CLI` and neither of the two (a shell in the editor's
+terminal), with none of the three, and with `VSCODE_CWD` in a kernel of the notebooks' server.
+`tests/conftest.py` takes the two variables out of the environment of every
+other test, so that the suite gives the same result from the editor's own
+shell and from a terminal. Not in it: VS Code or Cursor itself.
 
 The waits of these test files have four limits, named in `tests/limits.py`
 and measured on 2026-12-16

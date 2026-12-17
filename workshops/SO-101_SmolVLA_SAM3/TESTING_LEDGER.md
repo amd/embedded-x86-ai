@@ -5656,3 +5656,113 @@ server, virtual display or browser of the run was left.
   notebooks opened in VS Code or Cursor: the manual tasks of the pull
   request.
 - The longest single test of the suite.
+
+<a id="t-2026-12-17-the-live-view-in-an-editors-kernel"></a>
+## 2026-12-17 — The live view in a kernel that VS Code or Cursor started: notebook widgets
+
+The user ran `notebooks/pick_place_demo.ipynb` by hand at commit `a8a27c5`.
+In JupyterLab's page in a browser the live view worked. In Cursor,
+connected to the kernel's machine over SSH, section 2 showed "The picture does
+not reach this page" where the picture belongs.
+
+**The cause, measured** with the user's demo running in the kernel that
+Cursor had started. That kernel is not one of the notebooks'
+server, so the picture's address in the cell's output was
+`http://127.0.0.1:<port>/<token>/picture`.
+
+| What was asked | From where | Answer |
+|---|---|---|
+| `http://127.0.0.1:<port>/` | the kernel's machine | HTTP 404 from the kernel's server (the address without its token) |
+| the same address | a browser tab of the user's Cursor | `ERR_CONNECTION_REFUSED` |
+| connections on that port | the kernel's machine (`ss`) | none |
+
+Cursor's notebook page runs on the computer of Cursor's window, and
+127.0.0.1 there is that computer. VS Code makes a notebook's page without a
+port mapping (`src/vs/workbench/contrib/notebook/browser/view/renderers/backLayerWebView.ts`,
+`_createInset`), so its request is not passed on to the kernel's machine
+(`webviewPortMapping.ts`, `getRedirect`). Not determined: why Cursor
+forwarded no port for the kernel's server; its settings are on the user's
+computer.
+
+**What the makers give.**
+[vscode-jupyter issue 11368](https://github.com/microsoft/vscode-jupyter/issues/11368):
+VS Code's maintainer of port forwarding, "it's not safe to rely on automatic
+port forwarding for programmatic access to forwarded ports"; the Jupyter
+extension's maintainer, "With IPyWidgets, there are no custom ports open,
+IPyWidgets communicate over the Jupyter protocol". Panel decides for
+widgets in VS Code by `"VSCODE_CWD" in os.environ or "VSCODE_PID" in
+os.environ` (`panel/config.py`), Plotly by `VSCODE_PID`
+(`plotly/io/_renderers.py`). The names of the environment variables read on
+this machine:
+
+| Process | `VSCODE_CWD` | `VSCODE_PID` | `VSCODE_IPC_HOOK_CLI` |
+|---|---|---|---|
+| The kernel that Cursor started | set | not set | set |
+| A shell in a terminal of the same Cursor (3 read) | not set | not set | set |
+| The shell that Cursor starts for its agent | set | not set | set |
+
+**The change.** A kernel whose environment holds `VSCODE_CWD` or
+`VSCODE_PID`, and that the notebooks' server does not relay
+(`by_kernel_connection` in `src/so101_smolvla_sam3/demo_page.py`), shows the
+live view as an `ipywidgets` `Image`, `Text` and two `Button`s
+(`DemoView.widgets`), and the stop cell as a widget button
+(`StopControl.show`). Every other kernel shows the HTML output as before.
+
+**A probe before the change** (`/tmp/so101-probe/probe_widgets.py`, a kernel
+of its own, ipykernel 7.4.0, ipywidgets 8.1.9): 3 of 3 pictures set on an
+image widget from another thread than the kernel's main one arrived as
+binary buffers; a text sent as the page sends it and a button's click
+reached their callbacks on the kernel's main thread.
+
+**The tests.** `tests/test_demo_view_in_an_editors_kernel.py`, new: 8
+scenarios. Three start a kernel with `VSCODE_CWD` set, run the live cell
+(and one the stop cell) on the stand-in scene, read the messages the kernel
+publishes and send what a notebook page sends; five set an environment in
+the test's process and read how the two cells are shown.
+`tests/conftest.py`, new, takes `VSCODE_CWD` and `VSCODE_PID` out of the
+environment of every test, because the shell that Cursor starts for its
+agent has `VSCODE_CWD` and a shell in Cursor's terminal has not.
+
+| Run, on the working tree at `a8a27c5` with the change | Time, exit status | Command | Scenarios | Passed | Failed |
+|---|---|---|---|---|---|
+| `so101-no-model-1217-widgets` (tmux) | 09:43:14 to 09:46:50, exit 0, 215.75 s in pytest | `env -u SO101_DEMO_PAGE_ROUTE DISPLAY=:0 PYTHONPATH=src .venv/bin/python -m pytest <the sixteen files> -v --tb=short -rA -p no:cacheprovider` (`/tmp/so101-runs/so101-no-model-1217-widgets.log`) | 333 | 333 | 0 |
+
+The sixteen files are the fifteen of the run `so101-no-model-1216-2150`
+(325 scenarios then, and now) and the new one: `test_demo_view_in_an_editors_kernel`
+8, `test_demo_view_in_firefox` 12, `test_demo_view_in_chromium` 5,
+`test_browser_microphone_device` 2, `test_demo_page_relay` 15,
+`test_browser_sound` 21, `test_demo_notebook_text` 8, `test_limits` 8,
+`test_demo` 21, `test_demo_console` 5, `test_voice_continuous` 24,
+`test_notebooks_launcher` 5, `test_sam3_reference_env` 8,
+`test_setup_targets` 23, `test_spoken_track_score` 2,
+`test_voice_recordings` 166. None was skipped. No model ran; the user's
+demo kept the Gemma port 8082 throughout.
+
+**The new file with the code damaged**, one defect at a time, in a copy of
+the sources and tests under `/tmp/so101-mutation` (the repository's files
+were not touched, because the user's kernel may load them). The copy
+unchanged: 8 scenarios, 8 passed, 0 failed. Seven defects, seven found:
+
+| Defect put into the copy | Scenarios | Passed | Failed | The failing scenarios |
+|---|---:|---:|---:|---|
+| `VSCODE_CWD` is not read | 8 | 4 | 4 | the three with a kernel, and "a kernel of the editor" |
+| The picture that says "stopped" goes to the kernel's server only | 8 | 7 | 1 | the command, the box and the two buttons |
+| A drawn picture goes to the kernel's server only | 8 | 7 | 1 | the same |
+| The text box is not emptied | 8 | 7 | 1 | the same |
+| A kernel of the notebooks' server shows widgets too | 8 | 7 | 1 | "a kernel of the notebooks' server" |
+| The "stop everything" button stays as it was after a press | 8 | 7 | 1 | the stop cell |
+| `VSCODE_IPC_HOOK_CLI` counts as the editor | 8 | 7 | 1 | "the editor's terminal" |
+
+**Not measured.**
+
+- That VS Code or Cursor draws these widgets, and that a person's typed
+  command and presses arrive from them: no editor runs in a test. It is a
+  manual task of the pull request, after the kernel in the editor was
+  restarted (the running one loaded the code before the change).
+- The whole suite with the change. The test files with the real models were
+  not run: `tests/test_demo_notebook.py` changed in a comment only, and its
+  kernels show the HTML output as before (`tests/conftest.py`).
+- The rate at which pictures arrive in the editor's page over an SSH
+  connection. Every picture drawn is sent, up to 10 a second; the kernel's
+  server sends a slow connection the newest picture only, the widget's
+  connection has no such rule.

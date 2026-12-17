@@ -1,16 +1,33 @@
 """The demo's picture and controls, served from inside the notebook's kernel to an ordinary cell output.
 
-Why a server and not notebook widgets. Until 2026-12-01 the picture was an ``ipywidgets.Image``. An
-editor's notebook page knows only the widgets that were made while that page existed: the Jupyter
-extension of VS Code and Cursor never loads widgets from a running kernel (its widget manager,
-``microsoft/vscode-jupyter-ipywidgets`` ``src/manager.ts``: "Hardcoded to only support loading widgets
-from the notebook"). Moving the notebook into another window builds a new page, and the picture, the
-text box and the buttons were gone while the demo ran on. An ordinary output is kept in the notebook
-document and drawn again in the new page.
+Who is served. A JupyterLab page: its output is an ordinary HTML output that asks this server
+(``demo_view.DemoView.html``). A kernel that VS Code or Cursor started shows notebook widgets instead
+(``by_kernel_connection``, ``demo_view.DemoView.widgets``), which reach their page over the kernel's
+own connection, and asks this server for nothing.
 
-What an ordinary output may do is set by the page's security policy (read from Cursor's workbench,
-VS Code 1.128): ``img-src ... https: http: data:; connect-src https:; child-src https: data:``.
-Images from ``http:`` are allowed; network calls and frames to ``http:`` are not. So:
+Why not this server in the editor's page too, as from 2026-12-01 to 2026-12-17. The editor's notebook
+page asks 127.0.0.1 on the computer its window runs on: VS Code makes that page without a port mapping
+(``src/vs/workbench/contrib/notebook/browser/view/renderers/backLayerWebView.ts``, ``_createInset``), so
+its request is not passed on to the kernel's machine (``webviewPortMapping.ts``, ``getRedirect``). With
+Cursor connected to the kernel's machine over SSH the picture did not arrive (2026-12-17: this server
+answered on its machine, and the same address was refused in Cursor). The editor forwards a port a
+process opens only as a convenience to its user, by polling, and its maintainer says of it: "it's not
+safe to rely on automatic port forwarding for programmatic access to forwarded ports"; the Jupyter
+extension's maintainer says there: "With IPyWidgets, there are no custom ports open, IPyWidgets
+communicate over the Jupyter protocol" (github.com/microsoft/vscode-jupyter/issues/11368).
+
+What widgets cost there. An editor's notebook page knows only the widgets that were made while that
+page existed: the Jupyter extension of VS Code and Cursor never loads widgets from a running kernel
+(its widget manager, ``microsoft/vscode-jupyter-ipywidgets`` ``src/manager.ts``: "Hardcoded to only
+support loading widgets from the notebook"). Moving the notebook into another window builds a new
+page, where the picture, the text box and the buttons are gone while the demo runs on, until the live
+cell and the stop cell are run again. That is why this server was written on 2026-12-01; an ordinary
+output is kept in the notebook document and drawn again in the new page.
+
+What an ordinary output may do in the editor's page is set by that page's security policy (read from
+Cursor's workbench, VS Code 1.128): ``img-src ... https: http: data:; connect-src https:; child-src
+https: data:``. Images from ``http:`` are allowed; network calls and frames to ``http:`` are not. The
+output keeps to that in every page:
 
 - the picture is one image whose address is this server's stream: a motion-JPEG stream
   (``multipart/x-mixed-replace``), every frame pushed when it is drawn;
@@ -74,6 +91,23 @@ def relay_route() -> str | None:
     kernel, and passes a browser's microphone on to them; None when the server that started this kernel
     does neither (a kernel of VS Code or Cursor, or of a JupyterLab not started by ``run_notebooks.sh``)."""
     return os.environ.get(RELAY_ENV) or None
+
+
+# By one of these a kernel knows that VS Code or Cursor started it: the editor's extension host has
+# them and hands its environment to the kernels it starts. Libraries that face the same choice read the
+# same two (Panel, ``panel/config.py``: "VSCODE_CWD" or "VSCODE_PID"; Plotly, ``plotly/io/_renderers.py``:
+# "VSCODE_PID"). Read on 2026-12-17 on a machine that Cursor was connected to over SSH: a kernel that
+# Cursor started has VSCODE_CWD and no VSCODE_PID; a shell in a terminal of the same Cursor has neither,
+# and so has a JupyterLab started there and its kernels.
+EDITOR_ENVS = ("VSCODE_CWD", "VSCODE_PID")
+
+
+def by_kernel_connection() -> bool:
+    """Whether what a cell shows reaches its page over the kernel's own connection, as notebook widgets,
+    and not by asking this kernel's page: in a kernel that VS Code or Cursor started (the module's text
+    says why). A kernel of the notebooks' server is none, whatever its environment holds: its pages
+    are relayed."""
+    return relay_route() is None and any(name in os.environ for name in EDITOR_ENVS)
 
 
 class DemoPage:

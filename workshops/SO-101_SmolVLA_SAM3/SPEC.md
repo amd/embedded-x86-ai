@@ -647,6 +647,32 @@ built after them (`src/so101_smolvla_sam3/demo.py`, `pick_place.py`).
   network calls, no frames), read from the editor's code and tried in
   Chrome. Running the live cell again is safe: the session has one page and
   one view, and `DemoStack.listen` opens no second microphone listener.
+- **In a kernel that VS Code or Cursor started, the picture and the controls
+  are notebook widgets again** (2026-12-17; the item above holds for
+  JupyterLab). The user ran the notebook in Cursor, connected to the kernel's
+  machine over SSH, and the live view showed "The picture does not reach
+  this page": the editor's notebook page runs on the computer of the editor's
+  window and asked 127.0.0.1 there, where the kernel's server is not. The
+  server answered on the kernel's machine; the same address was refused in
+  Cursor's browser (`ERR_CONNECTION_REFUSED`). The makers of the editor and
+  of its Jupyter extension give widgets as the way to reach a notebook page
+  ([vscode-jupyter issue 11368](https://github.com/microsoft/vscode-jupyter/issues/11368):
+  "it's not safe to rely on automatic port forwarding for programmatic
+  access to forwarded ports"; "With IPyWidgets, there are no custom ports
+  open, IPyWidgets communicate over the Jupyter protocol"). So a kernel
+  whose environment holds `VSCODE_CWD` or `VSCODE_PID`, and that the
+  notebooks' server does not relay, shows an `ipywidgets` `Image`, `Text`
+  and `Button`s (`by_kernel_connection` in
+  `src/so101_smolvla_sam3/demo_page.py`, `DemoView.widgets` and
+  `StopControl.show` in `src/so101_smolvla_sam3/demo_view.py`), with the
+  editor's window on the kernel's machine as well as on another computer.
+  Every other kernel shows the HTML output of the item above. The price is
+  the one that item names: after the notebook was moved into another editor
+  window the widgets are gone in it, and the live cell and the stop cell are
+  run again. A command typed while another cell runs is taken when that cell
+  has ended; the picture goes on meanwhile. Not measured: that VS Code or
+  Cursor draws the widgets
+  ([`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-12-17-the-live-view-in-an-editors-kernel)).
 
 <a id="s-5-parts-and-what-each-one"></a>
 ## 5. Parts and what each one owns

@@ -14,7 +14,7 @@ This walks through porting a simple CUDA project (like `vectorAdd`) to HIP using
 - `nvcc` available (or a CUDA Docker image — see `skills/cuda-to-hip-porting/reference/docker-setup.md`).
 - `hipcc` available (or a ROCm Docker image — same file).
 - The `cuda-to-hip-porting` skill installed to `~/.claude/skills/` (see the top-level README).
-- **For gfx1151 (Strix Halo):** ROCm 7.2+ required — earlier versions crash at runtime.
+- **For the AMD target:** a current ROCm release is required — earlier versions crash at runtime.
 - A CUDA project to port (your own, or download NVIDIA CUDA Samples from https://github.com/NVIDIA/cuda-samples)
 
 ## 1. Profile first
@@ -38,7 +38,7 @@ From your CUDA project directory, start `claude` and paste a prompt from
 **For multi-file projects** (50+ files):
 - Complete the CRITICAL SETUP CHECKLIST first (see `skills/cuda-to-hip-porting/SKILL.md`)
 - Use Prompt H — includes parallelization and realistic expectations
-- Process ALL files in parallel for 10–50× speedup
+- Process ALL files in parallel
 - Kernel-only files failing to build is NORMAL and EXPECTED
 
 The skill will:
@@ -72,10 +72,10 @@ diff ./tmp_output/out_cuda.txt ./tmp_output/out_hip.txt && echo OK
 
 ```bash
 docker run --rm --user $(id -u):$(id -g) \
-    --device=/dev/kfd --device=/dev/dri --group-add video \
+    --device=/dev/kfd --device=/dev/dri --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
     -v $(pwd):/workspace -w /workspace \
-    rocm/dev-ubuntu-24.04:7.2-complete bash -c '
-        GPU=$(amdgpu-arch | head -1)
+    rocm/dev-ubuntu-24.04:latest bash -c '
+        GPU=$(rocminfo 2>/dev/null | grep -m1 -oE "gfx[0-9a-f]+")
         if [ -n "$GPU" ]; then
             hipcc -I. --offload-arch=$GPU -w -o vectorAdd_hip vectorAdd.hip && ./vectorAdd_hip
         else
@@ -85,7 +85,7 @@ docker run --rm --user $(id -u):$(id -g) \
     '
 ```
 
-**Note:** gfx1151 (Strix Halo) requires ROCm 7.2+. See `skills/cuda-to-hip-porting/reference/docker-setup.md` for details.
+**Note:** the AMD target requires a current ROCm release. See `skills/cuda-to-hip-porting/reference/docker-setup.md` for details.
 
 ## 4. Move up the difficulty curve
 
@@ -110,6 +110,6 @@ recipes there are the actual knowledge you're transferring — the AI prompts ju
 |----------------|----------|
 | `api-rewrites.md` | S1–S56 skills, manual rewrite patterns |
 | `troubleshooting.md` | 25+ error fixes |
-| `docker-setup.md` | Container setup, gfx1151 ROCm 7.2 |
+| `docker-setup.md` | Container setup, the AMD target current ROCm |
 | `build-commands.md` | nvcc/hipcc flags, architecture mapping |
 | `hipify-workflow.md` | hipify-perl vs hipify-clang |

@@ -12,7 +12,7 @@ Tutorials, demos, workshops, and enablement material for AI development with ROC
 
 | Name | Description |
 |------|-------------|
-| [cuda-to-hip-porting](skills/) | Claude Code skill that ports NVIDIA CUDA codebases to AMD HIP/ROCm end-to-end |
+| [cuda-to-hip-porting](skills/) | Claude Code skills for CUDA-to-HIP porting: port the code, test each change, benchmark the result, and attribute a cross-vendor gap |
 
 ## Workshops
 

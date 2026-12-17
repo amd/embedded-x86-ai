@@ -477,6 +477,6 @@ When porting CUDA Tile API code:
 
 All patterns tested on:
 - NVIDIA: GeForce RTX series (warp=32)
-- AMD: Radeon RX 7900 (gfx1100, wave=64), Strix Halo (gfx1151, wave=64)
+- AMD: a discrete wave32 target and an integrated wave32 target
 
 **Results:** Identical correctness and within 5% performance across platforms.

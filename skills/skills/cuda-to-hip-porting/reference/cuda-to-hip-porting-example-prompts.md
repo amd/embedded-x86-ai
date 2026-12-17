@@ -91,7 +91,7 @@ want a second opinion.
 >   - Any rewrite in the .hip that does not preserve the semantics of the
 >     original (wrong translation).
 >   - Any place where the port hard-codes a 32-thread warp assumption that
->     will fail on CDNA wave64.
+>     will fail on wave64 wave64.
 >   - Any place where the port silently changes numerical behavior
 >     (atomic scope, fence type, rounding mode, mixed precision).
 > For each finding, cite the line numbers in both files.
@@ -103,10 +103,10 @@ want a second opinion.
 Use this for any AMD GPU - auto-detects architecture.
 
 > Port this project to HIP with auto GPU detection.
->   - Use ROCm 7.2+ for gfx1151 (rocm/dev-ubuntu-24.04:7.2-complete)
+>   - Use current ROCm for the AMD target (rocm/dev-ubuntu-24.04:latest)
 >   - Check warpSize assumptions (don't hardcode 32)
 >   - Create hip_helper.h if needed (see reference/api-rewrites.md)
-> Build: `GPU=$(amdgpu-arch | head -1) && hipcc -I. --offload-arch=$GPU -w -o output input.hip`
+> Build: `GPU=$(rocminfo 2>/dev/null | grep -m1 -oE "gfx[0-9a-f]+") && hipcc -I. --offload-arch=$GPU -w -o output input.hip`
 > If no GPU: `hipcc -I. -c -w -o output.o input.hip` (compile-only)
 
 ---
@@ -208,7 +208,7 @@ parallelization, setup checklist, and realistic expectations.
 - For library-heavy ports (anything pulling in cuBLASLt, cuDNN, NCCL),
   pass `USE_CUDNN=1` or equivalent flags explicitly - the skill will not
   guess your build configuration.
-- **For gfx1151:** ROCm 7.2+ required (earlier versions crash at runtime).
+- **For the AMD target:** a current ROCm release is required (earlier versions crash at runtime).
 - **Key skills to know:** S3 (API signatures), S8 (cooperative groups), S11 (libraries),
   S18 (64-bit warp masks), S25 (WMMA→rocWMMA), S48 (OpenCV CUDA), S49 (helper macros),
   S51 (NVTX→ROCTX). See `reference/api-rewrites.md`.

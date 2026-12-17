@@ -324,7 +324,7 @@ rocprim::reduce(...)  // Note: different function name
 
 ```bash
 # No special flags needed
-hipcc -I. --offload-arch=gfx1151 -o sample sample.hip
+hipcc -I. --offload-arch=$GPU_ARCH -o sample sample.hip
 
 # hipCUB headers included with ROCm
 ```
@@ -333,7 +333,7 @@ hipcc -I. --offload-arch=gfx1151 -o sample sample.hip
 
 ```bash
 # Same as hipCUB
-hipcc -I. --offload-arch=gfx1151 -o sample sample.hip
+hipcc -I. --offload-arch=$GPU_ARCH -o sample sample.hip
 ```
 
 ---
@@ -351,7 +351,7 @@ ls /opt/rocm/include/hipcub
 ### Error: cuda::std::* not defined
 
 ```cpp
-// CCCL 3.3+ features not in ROCm 7.2
+// CCCL 3.3+ features not in current ROCm
 // Use alternatives (struct, custom functor)
 ```
 

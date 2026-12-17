@@ -23,7 +23,7 @@ Use NVIDIA CUDA Samples (https://github.com/NVIDIA/cuda-samples) or your own pro
 
 - **Trivial/Simple** confirm the toolchain works before any complications.
 - **Library** samples introduce cuBLAS → hipBLAS and the first hidden gotcha:
-  the `0xFFFFFFFF` warp mask is a wave32 assumption that breaks on CDNA wave64.
+  the `0xFFFFFFFF` warp mask is a wave32 assumption that breaks on wave64 wave64.
 - **Wave64** samples stack wave-size assumptions and cooperative groups.
   Most instructive for understanding S8 and S18.
 - **Tensor Core** samples are where hipify cannot meaningfully translate.
@@ -39,7 +39,7 @@ Known blind spots in this corpus, worth supplementing later:
 
 - **CUDA Graphs** (S14) - none of the samples use them. Real inference
   servers do.
-- **Driver API** beyond NVML - llmc uses NVML for FLOPS reporting
+- **Driver API** beyond NVML - llm.c uses NVML for throughput reporting
   but no `cuCtx*` / `cuMemMap` / VMM patterns.
 - **Atomics with explicit scope** (S7) - no sample exercises
   `cuda::atomic` or `__threadfence_system`.
@@ -65,7 +65,12 @@ Use as a feature-coverage corpus:
 
 ## Test Results
 
-For current test results, see `skills/cuda-to-hip-porting/examples/cuml/results/cuml_comprehensive_report.md`.
+Run the profiler against a sample before porting it — it reports which of the
+blockers above are present:
+
+```bash
+python3 scripts/profile_cuda_project.py /path/to/sample
+```
 
 ### Known Blockers
 

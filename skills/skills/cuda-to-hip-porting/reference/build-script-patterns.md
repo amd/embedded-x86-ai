@@ -198,7 +198,7 @@ find . -name "*.cu" -print0 | \
 # Parallel building (use fewer jobs - more memory intensive)
 find . -name "*.hip" ! -name "*_kernel.hip" -print0 | \
     xargs -0 -P $((PARALLEL_JOBS / 2)) -I {} bash -c '
-        GPU=$(amdgpu-arch | head -1)
+        GPU=$(rocminfo 2>/dev/null | grep -m1 -oE "gfx[0-9a-f]+")
         hipcc -I. --offload-arch=$GPU "{}" -o "{}.out" 2> "{}.build_err.txt"
     '
 ```
@@ -206,7 +206,7 @@ find . -name "*.hip" ! -name "*_kernel.hip" -print0 | \
 **Performance data:**
 - 224 cores → use 180-200 for hipify (I/O bound)
 - 224 cores → use 90-112 for compilation (memory bound)
-- Speedup: 10-50x for large projects (50+ files)
+- Much faster on large projects (50+ files)
 
 ---
 
@@ -218,13 +218,13 @@ find . -name "*.hip" ! -name "*_kernel.hip" -print0 | \
 
 ```bash
 # WRONG - creates root-owned files
-docker run --rm -v $(pwd):/workspace rocm/dev-ubuntu-24.04:7.2-complete \
+docker run --rm -v $(pwd):/workspace rocm/dev-ubuntu-24.04:latest \
     hipcc -o /workspace/test /workspace/test.hip
 # Result: test owned by root:root (can't edit/delete)
 
 # CORRECT - files owned by you
 docker run --rm --user $(id -u):$(id -g) \
-    -v $(pwd):/workspace rocm/dev-ubuntu-24.04:7.2-complete \
+    -v $(pwd):/workspace rocm/dev-ubuntu-24.04:latest \
     hipcc -o /workspace/test /workspace/test.hip
 # Result: test owned by you:your_group (can edit/delete)
 ```
@@ -233,10 +233,10 @@ docker run --rm --user $(id -u):$(id -g) \
 
 ```bash
 docker run --rm --user $(id -u):$(id -g) \
-    --device=/dev/kfd --device=/dev/dri --group-add video \
+    --device=/dev/kfd --device=/dev/dri --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
     -v $(pwd):/workspace -w /workspace \
-    rocm/dev-ubuntu-24.04:7.2-complete \
-    bash -c 'GPU=$(amdgpu-arch | head -1) && hipcc --offload-arch=$GPU test.hip -o test && ./test'
+    rocm/dev-ubuntu-24.04:latest \
+    bash -c 'GPU=$(rocminfo 2>/dev/null | grep -m1 -oE "gfx[0-9a-f]+") && hipcc --offload-arch=$GPU test.hip -o test && ./test'
 ```
 
 ---
@@ -304,7 +304,7 @@ Based on build_hip_samples_v2.sh:
 
 # Configuration
 EXCLUDE_PATTERNS="nvrtc|_kernel\.hip|cuda_tile|GLES|EGL|cudla|TensorCore|Vulkan|simpleGL"
-GPU=$(amdgpu-arch 2>/dev/null | head -1)
+GPU=$(rocminfo 2>/dev/null | grep -m1 -oE "gfx[0-9a-f]+")
 CORES=$(nproc)
 PARALLEL_JOBS=$((CORES * 9 / 10))
 
@@ -361,7 +361,7 @@ done
 2. **Multi-file detection** - Link properly, +15-20 builds (40-50% success)
 3. **Library auto-detection** - Add correct flags, +5 builds
 4. **Kernel file exclusion** - Don't compile `*_kernel.hip` standalone
-5. **Parallel processing** - Use 80-90% of cores, 10-50x speedup
+5. **Parallel processing** - Use 80-90% of cores
 6. **Docker permissions** - Always `--user $(id -u):$(id -g)`
 7. **Success rate tracking** - Measure progress, identify issues
 

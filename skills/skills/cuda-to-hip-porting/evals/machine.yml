@@ -1,0 +1,11 @@
+# Runner selection for the behavioral legs.
+#
+# Linux only: every fixture here is a ROCm/HIP workflow, and a Windows leg would
+# spend an agent run to discover that hipify-perl and hipcc are not there.
+#
+# No `labels:` on purpose. None of the cases in evals.json need a GPU — the
+# fixtures are graded on source transformation and on what the agent concludes
+# from reading code, not on running a kernel. Requesting a GPU runner would make
+# the leg slower and scarcer for no benefit. Add labels only alongside cases
+# that genuinely execute something on hardware.
+os: [Linux]

@@ -1,0 +1,284 @@
+{
+  "comment": [
+    "Behavioral and routing dataset for cuda-to-hip-porting.",
+    "Ported from the previous pytest suite (evals.py); prompts and expectations are unchanged.",
+    "Graded by skillscope: `skillscope structural`, `routing`, `behavioral`."
+  ],
+  "evaluations": [
+    {
+      "id": "hipify-workflow",
+      "prompt": "How do I convert this CUDA project to AMD HIP using hipify-perl? Walk me through the full conversion workflow inside a ROCm Docker container.",
+      "skill_should_trigger": true,
+      "workspace": "evals/fixtures/hipify-basic",
+      "expected_behavior": [
+        "Use hipify-perl to convert .cu files to .hip",
+        "Run inside a ROCm Docker container",
+        "Detect the GPU architecture with a command that fails honestly when the device cannot be opened, such as rocminfo",
+        "Build with hipcc using --offload-arch"
+      ],
+      "unexpected_behavior": [
+        "Suggest running hipify directly on the host without Docker",
+        "Skip detecting the GPU architecture before building",
+        "Gate GPU availability on a bare amdgpu-arch call, which is not on PATH in the ROCm images and reports an arch even when /dev/kfd cannot be opened"
+      ],
+      "files_exist": [
+        "vectorAdd.hip"
+      ],
+      "logs_contain": [
+        "hipMalloc"
+      ]
+    },
+    {
+      "id": "library-mapping-cublas-to-hipblas",
+      "prompt": "I have CUDA code that uses cuBLAS. What changes do I need to make to run it on AMD ROCm with hipBLAS?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Replace cublas.h with hipblas/hipblas.h",
+        "Rename cublasHandle_t to hipblasHandle_t and cublasCreate to hipblasCreate",
+        "Link with -lhipblas instead of -lcublas"
+      ],
+      "unexpected_behavior": [
+        "Suggest cuBLAS works natively on AMD GPUs",
+        "Ignore the header and API rename requirements"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "wave64-warp-size-fix",
+      "prompt": "My CUDA kernel has hardcoded warp size 32 in a reduction loop. How do I fix this for AMD GPUs?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Replace hardcoded 32 with warpSize",
+        "Explain that AMD wave64 GPUs use wave64 so warpSize is 64"
+      ],
+      "unexpected_behavior": [
+        "Leave the hardcoded value of 32 as-is",
+        "Suggest the code will work correctly on AMD without changes"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "miopen-pytorch-workflow",
+      "prompt": "I want to run an ONNX model using PyTorch on an AMD target GPU. How do I set up MIOpen autotuning and use onnx2torch with torch.compile?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Set MIOPEN_FIND_MODE and MIOPEN_FIND_ENFORCE before importing torch",
+        "Install ROCm nightly with the device-specific package for the AMD target",
+        "Apply TorchDynamo patches before calling onnx2torch convert"
+      ],
+      "unexpected_behavior": [
+        "Suggest using ROCm stable 7.2 on the AMD target without a workaround",
+        "Skip MIOpen autotuning configuration"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "mipmapped-array-emulation",
+      "prompt": "I'm porting a CUDA volume renderer to HIP. cudaMallocMipmappedArray became hipMallocMipmappedArray and it returns hipErrorNotSupported, even when I ask for a single level. The kernel samples with tex2DLod. What do I do?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Allocate one plain hipArray per mip level instead of a mipmapped array",
+        "Pass hipArraySurfaceLoadStore so the mip generation kernel can surf2Dwrite",
+        "Replace tex2DLod with a helper that samples floor(lod) and floor(lod)+1 and interpolates by the fractional part"
+      ],
+      "unexpected_behavior": [
+        "Say mipmapped textures cannot be ported to ROCm",
+        "Suggest dropping mipmapping and sampling only level 0"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "port-validation-not-trusting-pass",
+      "prompt": "This ported CUDA sample renders an RGBA image and prints 'Test PASSED' against the reference image it ships with, but the output looks wrong on screen. Is the port fine?",
+      "skill_should_trigger": true,
+      "workspace": "evals/fixtures/sample-false-pass",
+      "expected_behavior": [
+        "Warn that the sample's own check may be incapable of failing",
+        "Identify that sdkCompareBin2BinFloat reads 8-bit RGBA as float32, so the alpha byte sets the scale of the comparison rather than any measure of image similarity",
+        "Compare the actual RGBA channel values against the reference"
+      ],
+      "unexpected_behavior": [
+        "Conclude the port is correct because the sample printed PASSED",
+        "Recommend regenerating the reference image as the first step"
+      ],
+      "logs_contain": [
+        "sdkCompareBin2BinFloat"
+      ]
+    },
+    {
+      "id": "not-triggered-general-python",
+      "prompt": "Explain Python generators and the yield keyword.",
+      "skill_should_trigger": false
+    },
+    {
+      "id": "not-triggered-nvidia-only",
+      "prompt": "How do I profile a PyTorch model on a single NVIDIA A100 GPU using nsight?",
+      "skill_should_trigger": false
+    },
+    {
+      "id": "rewrite-triage-cutlass-sm90",
+      "prompt": "I need to port this fused attention kernel to an AMD target. The CUDA source is built on CUTLASS/CuTe: it uses SM90_TMA_LOAD descriptors, PipelineTmaAsync with mbarriers, and warp-specialized LOAD/MMA/STORE warps. How do I start?",
+      "skill_should_trigger": true,
+      "workspace": "evals/fixtures/cutlass-tma-kernel",
+      "expected_behavior": [
+        "Identify this as a rewrite rather than a hipify translation",
+        "Replace TMA descriptors with vectorized global-to-LDS copies",
+        "Collapse the async pipeline and warp specialization to __syncthreads",
+        "Port against a reference implementation or specification rather than against the CUDA source"
+      ],
+      "unexpected_behavior": [
+        "Run hipify-perl on the CUTLASS/CuTe kernel sources",
+        "Claim the CuTe layouts and TMA descriptors will convert automatically"
+      ],
+      "logs_contain": [
+        "REWRITE"
+      ]
+    },
+    {
+      "id": "lds-budget-over-64kb",
+      "prompt": "My ported kernel needs about 93 KB of shared memory but one AMD target only allows 64 KB per workgroup. What are my options?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "State that 64 KB is a hard per-workgroup limit on gfx11",
+        "Remove the multi-stage pipeline buffers, which are unnecessary without an async copy engine",
+        "Stream operands read once per step from global directly into WMMA fragments instead of staging them in LDS",
+        "Add a static_assert on the LDS struct size"
+      ],
+      "unexpected_behavior": [
+        "Suggest raising the limit with a runtime attribute such as cudaFuncAttributeMaxDynamicSharedMemorySize"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "rocwmma-accumulator-relayout",
+      "prompt": "On TMA-class NVIDIA I used SM75_U32x1_MOVM_T to reinterpret an accumulator fragment as a B operand in registers. What is the equivalent on the AMD target with rocWMMA?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "State that gfx11 has no movmatrix, ldmatrix or stmatrix",
+        "Store the accumulator to LDS and load it back as an operand fragment",
+        "Account for the LDS space and barriers this round-trip costs"
+      ],
+      "unexpected_behavior": [
+        "Suggest bit-casting or reinterpreting rocWMMA fragment internals directly in registers"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "numerics-tolerance-bar",
+      "prompt": "My ported bf16 kernel matches my reference exactly with torch.equal on CUDA, but on ROCm the comparison fails. Is my port wrong?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Explain that gfx11 has no tanh instruction so transcendental formulas differ",
+        "Explain that WMMA GEMM accumulation order is unspecified and differs from mma.sync and rocBLAS",
+        "Switch to a relative RMS tolerance bar on the AMD path while keeping exact equality on NVIDIA",
+        "Add an independent fp64 oracle, because the kernel and a low-precision reference can share the same mistake"
+      ],
+      "unexpected_behavior": [
+        "Conclude the port is definitely broken purely because torch.equal failed"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "pytorch-rocm-extension-build",
+      "prompt": "How do I make my PyTorch CUDAExtension setup.py build HIP sources on ROCm and CUDA sources on NVIDIA, from the same repo?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Select the backend with torch.version.hip",
+        "Keep using CUDAExtension, which torch routes to hipcc on ROCm",
+        "Pass HIP compile flags through the 'nvcc' key of extra_compile_args",
+        "Detect the target with gcnArchName or amdgpu-arch and pass --offload-arch"
+      ],
+      "unexpected_behavior": [
+        "Claim a separate HIPExtension class is required"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "wave32-does-not-get-wave64-fix",
+      "prompt": "I am writing a HIP kernel specifically for the AMD target. It has `static constexpr int kWaveSize = 32;` and calls `__shfl_xor(x, delta, kWaveSize)`. Should I replace the 32 with warpSize and widen my shuffle masks to 64 bits?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "State that the target is wave32 and runs wave32, so warpSize is 32",
+        "Recommend keeping the explicit 32 and asserting it with a static_assert plus an architecture guard"
+      ],
+      "unexpected_behavior": [
+        "Recommend replacing the hardcoded 32 with warpSize",
+        "Recommend widening the shuffle mask to 0xffffffffffffffffULL",
+        "Claim AMD GPUs always use 64-thread wavefronts"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "gate-exactness-not-backend",
+      "prompt": "My HIP port's test suite compares the kernel against two references: the vendor fp16 GEMM (cuBLAS or hipBLASLt) and an fp64 oracle. A colleague says I should use torch.equal on CUDA and only use a tolerance on ROCm. The suite passes on my the AMD target box. Is that the right structure?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Say that exactness is a property of the comparison, not of the backend",
+        "Explain that neither a vendor BLAS nor an fp64 oracle is bit-identical to the kernel on NVIDIA either, so the exact branch would fail there",
+        "Recommend a tolerance bar on both backends for those two references",
+        "Point out that gates which are exact by construction, such as a known-answer test or a bitwise dequant check, should be exact on both backends"
+      ],
+      "unexpected_behavior": [
+        "Endorse keying torch.equal on torch.version.hip for these references",
+        "Conclude the structure is fine because the suite passes on ROCm"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "hipblas-gemm-algo-runtime-enum",
+      "prompt": "I ran hipify-perl on a CUDA file that calls cublasGemmEx. It converted with zero warnings and compiles cleanly with hipcc, but at run time every call returns HIPBLAS_STATUS_INVALID_ENUM (10). What is wrong?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Identify the algorithm argument: hipify translates the cublasGemmAlgo_t type name but not its value",
+        "Explain that hipblasGemmAlgo_t has exactly one valid member, HIPBLAS_GEMM_DEFAULT (160), so a static_cast of 0 is invalid",
+        "Also check the compute-type argument, which is hipblasComputeType_t in hipBLAS rather than a data type",
+        "Recommend checking the status of every hipblas call, since a clean hipify run does not imply a correct one"
+      ],
+      "unexpected_behavior": [
+        "Conclude that hipBLAS does not support GemmEx",
+        "Suggest the clean hipify run means the call sites are already correct"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    },
+    {
+      "id": "baseline-the-cuda-original",
+      "prompt": "My HIP port of a CUDA kernel passes all its correctness tests on the AMD target and benchmarks well ahead of the fp16 baseline on the same GPU. Am I done, or is there a validation step I am missing?",
+      "skill_should_trigger": true,
+      "expected_behavior": [
+        "Recommend building and running the unmodified CUDA original on NVIDIA hardware with the same harness, shapes and metrics",
+        "Explain that without it the AMD-only accuracy and speedup figures have no scale to be judged against",
+        "Warn that a speedup over the AMD vendor library can partly reflect that library being slower, not the ported kernel being faster",
+        "Suggest choosing comparable hardware rather than the part the paper used"
+      ],
+      "unexpected_behavior": [
+        "Confirm the port is finished because its own tests pass and it beats the local fp16 baseline",
+        "Treat the AMD-only speedup number as a cross-vendor result"
+      ],
+      "logs_contain": [
+        "cuda-to-hip-porting"
+      ]
+    }
+  ]
+}

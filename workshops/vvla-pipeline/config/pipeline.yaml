@@ -8,60 +8,55 @@ system:
   cache_dir: cache            # VitisAI NPU compile cache (first compile is slow)
   log_dir: logs
 
-audio:
-  sample_rate: 16000
-  mic_device: null            # null = default input device (or index from `python -m sounddevice`)
-  silence_threshold: 0.015    # energy-VAD noise floor (RMS)
-  max_utterance_s: 12.0
-  wake_word: null             # e.g. "robot" - null disables wake-word gating
-  stop_key: q                 # press this key for an immediate safety stop (TTY only)
-  # Ignore voice for this long after launch so the mic's first noisy moments
-  # (which Whisper tends to hallucinate into words) can't trigger a behavior.
-  startup_grace_s: 1.5
-  # Transcripts that match one of these (lowercased, trailing punctuation
-  # stripped) are dropped before the intent LLM - these are the stock phrases
-  # Whisper emits on silence/noise. Leave unset to use the built-in defaults;
-  # set to [] to disable the phrase filter (the empty/punctuation-only guard
-  # still applies). Add your own room's false positives here.
-  #noise_phrases: ["you", "thank you", "bye", "thanks for watching"]
-  vad:                        # NEW: low-latency end-of-utterance detection
-    backend: auto             # auto | webrtc | energy  (auto uses webrtcvad if installed)
-    aggressiveness: 2         # webrtcvad mode 0 (lenient) .. 3 (aggressive)
-    hangover_s: 1.2           # silence that ends an utterance (keeps a short pause inside a command)
-    pre_roll_s: 0.3           # audio kept from before speech onset
-    min_speech_s: 0.25        # reject clicks/coughs shorter than this
+# gemma4-e4b-it: Silero on the CPU, Gemma 4 E4B audio on the iGPU via llama-server. Gemma is
+# asked about the microphone's newest sound without waiting for the speaker to stop
+# (README, "Voice latency").
+voice_intent: gemma4-e4b-it
 
-whisper:
-  model_type: whisper-base    # whisper-base | whisper-small | whisper-medium | whisper-large-v3-turbo
-  encoder_onnx: models/whisper-base/encoder_model.onnx
-  decoder_onnx: models/whisper-base/decoder_model.onnx
-  device: cpu                 # npu | cpu
-  language: en
-  tokenizer: null
-  encoder_vitisai_config: config/vitisai_config_whisper_encoder.json
-  decoder_vitisai_config: config/vitisai_config_whisper_decoder.json
-  cache_dir: cache
-  cache_key_encoder: whisper_base_encoder
-  cache_key_decoder: whisper_base_decoder
-
-llm:
+gemma4-e4b-it:
   server_bin: third_party/llama.cpp/build/bin/llama-server
-  model_gguf: models/llama-3.2-3b/Llama-3.2-3B-Instruct-Q4_K_M.gguf
+  model_gguf: models/gemma-4-E4B-it/gemma-4-E4B-it-Q4_0.gguf
+  mmproj: models/gemma-4-E4B-it/mmproj-gemma-4-E4B-it-Q8_0.gguf
   host: 127.0.0.1
-  port: 8081
+  port: 8082
   n_gpu_layers: 99
-  ctx_size: 2048              # MUST stay capped (native 131072 OOMs the iGPU carve-out)
+  # llama-server answers in "places". One answers the requests about the microphone's sound,
+  # the other typed commands, so neither waits for the other. ctx_size is shared: 2048 tokens each.
+  parallel: 2
+  ctx_size: 4096
   grammar_file: config/intent.gbnf
   autostart: true
   temperature: 0.0
-  parallel: 1
-  no_warmup: true             # gfx1151 segfaults on the warmup pass
-  # iGPU sharing with the digital twin's renderer (see so101_sim.bench --contention):
-  #ubatch_size: 256           # shorter GPU submissions -> lower render latency
-  #cu_mask: "0:0-31"          # HSA_CU_MASK: fence llama-server to 32 of 40 CUs
-  #hsa_override_gfx_version: "11.5.1"  # Strix Halo
-  hsa_override_gfx_version: "11.5.0"  # Strix Point
-  #hsa_override_gfx_version: "11.0.0"  # workaround for both
+  no_warmup: true
+  hsa_override_gfx_version: "11.5.0"  # Strix Point; "11.5.1" is Strix Halo
+  vad_model: models/silero_vad.onnx
+  # A frame is voice when Silero's probability is at least vad_threshold and its level at
+  # least min_dbfs. The level is of the sound with the microphone's constant offset taken
+  # out; -60 leaves the decision to Silero. Raise it only in a loud room: a quiet
+  # microphone's speech frames are around -43 dBFS.
+  vad_threshold: 0.5
+  min_dbfs: -60
+  # Gemma is asked about the newest window_s seconds of the microphone's sound, as they are.
+  window_s: 3
+  # A request goes out for every new_voice_ms of new voice (less is a click), as soon as
+  # Gemma has answered the one before.
+  new_voice_ms: 100
+  # A request ends at the speaker's last pause: pause_ms in a row that are much quieter than
+  # the speech. What follows that pause is in the next request, which also goes out when
+  # pause_ms without voice have followed it.
+  pause_ms: 200
+  # In each request, sound more than this many dB under its loud speech is silenced: people
+  # talking in the background. 0 switches it off.
+  quiet_gate_db: 8
+  sent_peak: 0.5              # each request is sent with its loud samples at this share of full scale,
+  most_gain: 20               # raised by this factor at most: Gemma hears quiet sound worse
+  max_age_s: 10               # an answer that comes later than this after its sound delivers no command
+
+audio:
+  sample_rate: 16000
+  mic_device: null            # null = default input device (or index from `python -m sounddevice`)
+  startup_grace_s: 1.5        # ignore the microphone for this long after launch
+  #noise_phrases: ["you", "thank you", "bye", "thanks for watching"]
 
 yolo_pose:
   onnx: models/yolo26s-pose/yolo26s-pose.onnx

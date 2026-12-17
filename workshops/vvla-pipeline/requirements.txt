@@ -5,7 +5,7 @@
 # installs the ROCm wheel first and pins it.
 
 numpy<2                    # onnxruntime + AMD wheels are built against numpy 1.x; 2.x crashes the ORT import
-opencv-contrib-python>=4.10  # GUI-enabled (cv2.imshow); bootstrap.sh re-pins this LAST and strips any -headless variant that mediapipe/ultralytics/optimum drag in
+opencv-contrib-python>=4.10  # GUI-enabled (cv2.imshow); bootstrap.sh re-pins this LAST and strips any -headless variant that mediapipe/ultralytics drag in
 mediapipe==0.10.21   # last release with the legacy mp.solutions API (removed in 0.10.30+)
 onnx>=1.16,<1.18           # VitisAI ORT supports IR <= 11; onnx 1.18+ emits IR 13
 # Do not list the PyPI distribution "onnxruntime" here. The NPU wheel is
@@ -15,22 +15,15 @@ onnx>=1.16,<1.18           # VitisAI ORT supports IR <= 11; onnx 1.18+ emits IR 
 # onnxruntime-vitisai itself (stock onnxruntime only for --cpu-only).
 transformers>=4.44
 soundfile>=0.13            # audio I/O (AMD ASR demo)
-# optimum / optimum-onnx are only needed for the fallback local export
-# (scripts/export_whisper_onnx.py); the default path downloads AMD's
-# pre-optimized ONNX from amd/whisper-*-onnx-npu instead.
-optimum>=1.21
-optimum-onnx
 sounddevice>=0.4.7
+scipy>=1.11                # the high-pass that takes the microphone's offset out (vla_pipeline/audio/gemma_listen.py)
 pyyaml>=6.0
 requests>=2.31
 psutil>=5.9
 rich>=13.7
 beartype>=0.18
-huggingface_hub[cli]>=0.34,<1.0   # transformers requires hub <1.0, do NOT let uv resolve 1.x
+huggingface_hub[cli]>=0.34.2,<0.36.0   # transformers needs hub <1.0
 jiwer>=3.0                 # optional: WER/CER evaluation
-
-# --- VLA upgrade additions ---
-webrtcvad>=2.0.10          # optional but recommended: robust VAD backend (audio.vad.backend: auto)
 
 # --- Jupyter kernel (workshop notebooks) ---
 # Keep ipykernel on the 6.x line. ipykernel 7.x removed Kernel.do_one_iteration(),

@@ -11,7 +11,7 @@ vla_testing/*
 !vla_testing/diagnostics/
 # State of the Codex command-line tool.
 .codex/
-# Jupyter's autosave copies, and the log of the Gemma server the voice notebook starts.
+# Jupyter's autosave copies, and the logs of the Gemma server and of the demo's processes.
 .ipynb_checkpoints/
 notebooks/logs/
 # llama.cpp, cloned and built by scripts/setup_voice.sh, and the SAPIEN simulator's source,

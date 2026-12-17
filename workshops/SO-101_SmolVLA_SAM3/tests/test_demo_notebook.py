@@ -72,6 +72,7 @@ import pytest
 import chromium
 import sound_device
 from limits import BROWSER_S, PROCESS_S, end
+from notebook_helpers import _code_after, _errors, _gemma_answers, _printed
 from so101_smolvla_sam3.demo import HOW_TO_SPEAK, LISTENING
 from so101_smolvla_sam3.demo_console import FRAME_SHAPE
 from so101_smolvla_sam3.demo_page import PIXEL, RELAY_ROUTE
@@ -90,7 +91,6 @@ from test_demo_page_relay import RATE, SAMPLES, SOUND, Kernel, _next_frame, jupy
 from test_demo_view_in_firefox import DRAW, HAD_A_KEY_OR_CLICK, MICROPHONE, STATE
 from test_notebooks_launcher import KERNEL, LAUNCHER, NOTEBOOKS, VENV, WORKSHOP, _environment
 from test_process_lifetime import ended_within, kill_quietly
-from test_voice_notebook import _code_after, _errors, _gemma_answers, _printed
 
 NOTEBOOK = NOTEBOOKS / "pick_place_demo.ipynb"
 RUN_LIMIT_S = 900  # the stack loads (about 1 min), the live picture, the closes

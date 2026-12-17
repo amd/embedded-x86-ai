@@ -1,4 +1,4 @@
-"""Sentences with the command, object and place each one should give: the voice notebook's table."""
+"""Sentences with the command, object and place each one should give: the tables of the voice tests."""
 
 from __future__ import annotations
 

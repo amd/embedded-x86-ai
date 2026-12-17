@@ -56,7 +56,7 @@ def test_a_choice_is_a_cube_or_a_refusal_and_the_cube_is_one_of_the_scene():
         CubeChoice("yellow")
 
 
-def test_a_call_is_written_the_way_the_voice_notebook_writes_one():
+def test_a_call_names_its_command_then_its_object_and_place():
     assert call_text("pick_place", "red cube", "box") == "pick_place(object: red cube, place: box)"
     assert call_text("pick_place", "red cube") == "pick_place(object: red cube)"
     assert call_text("pick_place", "", "box") == "pick_place(place: box)"

@@ -27,7 +27,7 @@ from so101_smolvla_sam3.voice.speech import MAKE, RATE, SyntheticVoice, voice_fi
 
 def sent_as_one_clip() -> list[str]:
     """Every sentence that is put into a quiet clip and sent to Gemma as one request: the cube test's,
-    the voice notebook's table, the spoken stop sentences, the picks without an object and the warm-up's."""
+    the table of voice/examples.py, the spoken stop sentences, the picks without an object and the warm-up's."""
     sentences = {sentence for sentence, _ in [*pick_sentences(), *REFUSED_SENTENCES]}
     sentences.update(case[1] for case in examples.CASES)
     sentences.update(sentence for sentence, _, _ in examples.CLIENT_CASES)

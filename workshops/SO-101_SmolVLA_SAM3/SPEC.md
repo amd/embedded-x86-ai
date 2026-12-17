@@ -65,7 +65,7 @@ up to three words (sections 2, 5.1 and 11).
 Changed 2026-11-21, after 18:59, on the user's answers to the two
 question forms on the commit plan: the Gemma client is in this workshop
 as a copy of the branch's files, in `voice/` (sections 2 and 5.1;
-section 11, decision 6). Section 4.6 has the voice test notebook and
+section 11, decision 6). Section 4.6 had the voice test notebook (removed 2026-12-17) and
 its automated test. Section 10 has a weak point of the live voice
 session with a long command; section 11 has it as decision 11.
 
@@ -249,7 +249,7 @@ Terms used throughout:
   - The longest sound one request carries is 4.5 s, where it was 6 s
     (`longest_sound_s` in `configs/voice.toml`).
   - The recorded voice of that project replaces espeak-ng everywhere: in
-    the tests, the batch runner's `--spoken`, the voice notebook and the
+    the tests, the batch runner's `--spoken` and the
     listening measurement.
   - A pick that names no object: the user pointed to the fix of this
     repository's `vvla-pipeline` workshop on the branch
@@ -445,19 +445,20 @@ object and place all as expected.
   not scored.
 
 <a id="s-4-6-the-voice-test-notebook"></a>
-### 4.6 The voice test notebook and its automated test
+### 4.6 The voice test table and its automated test
 
-`notebooks/voice_control_test.ipynb` shows, for a typed or spoken
+Until 2026-12-17 the voice notebook `notebooks/voice_control_test.ipynb`
+showed, for a typed or spoken
 sentence, the transcript and the call (`you:` and `->`), through this
 workshop's client (`so101_smolvla_sam3.voice`, since 2026-11-22; before, the
-copy in `voice/`) with the form of way 1. Its table has 30 sentences:
+copy in `voice/`) with the form of way 1. The table has 30 sentences:
 the 21 of section 4.5 and 9 more from the branch's own list
 (`CLIENT_CASES` in `so101_smolvla_sam3/voice/examples.py`). Its sections 6
-and 7 are for a person at the microphone: one recorded clip, and the
-live voice session (`microphone.py`).
+and 7 were for a person at the microphone: one recorded clip, and the
+live voice session (`microphone.py`). The notebook and its test were removed on 2026-12-17. Its typed sentences are run again through the real Gemma by `tests/test_gemma_voice_table_integration.py` (section 4.6, amendment of 2026-12-17); its spoken column is not run by any test since then.
 
-`tests/test_voice_notebook.py` runs the notebook through its Jupyter
-kernel against the real server (two slots, context 4,096) and leaves
+`tests/test_voice_notebook.py` ran the notebook through its Jupyter
+kernel against the real server (two slots, context 4,096) and left
 out the two cells that need a person. Counted: sentences whose call is
 as expected, that is the command, and for `pick_place` also the object
 and, where the table names one, the place. Three runs on 2026-11-21
@@ -468,50 +469,62 @@ and, where the table names one, the place. Three runs on 2026-11-21
 | | Typed | Spoken, synthetic voice (espeak-ng, one 6 s clip per sentence) |
 |---|---|---|
 | Sentences with the expected call, each of the three runs | 30 of 30 | 26 of 30 |
-| Seconds per request in the run whose outputs the notebook stores: least, middle, most | 0.55, 0.69, 1.00 | 0.74, 0.87, 1.19 |
+| Seconds per request in the run whose outputs the notebook stored: least, middle, most | 0.55, 0.69, 1.00 | 0.74, 0.87, 1.19 |
 
-- The test requires the typed count to be complete. The spoken count
-  is printed and not required (the user's answer to the question form
+- The test required the typed count to be complete. The spoken count
+  was printed and not required (the user's answer to the question form
   on the commit plan).
 - The four spoken sentences that were wrong in the run whose outputs
-  the notebook stores: "hold this pencil for me" came back with the
+  the notebook stored: "hold this pencil for me" came back with the
   transcript "pick up this pencil for me" and `pick_place` with
   "pencil"; "do not rebuild the stack" and "who built this stack" gave
   `rebuild_stack`; "the red cube is in the box" gave `pick_place` with
   "red cube" and "box". Which four were wrong in the other two runs
   was not printed.
-- A second test in the same file: with a microphone name that does not
-  exist, the live-session cell stops with an error, and a second start
-  of the server on the same port is refused.
+- The missing-microphone check of that file is now
+  `test_a_microphone_that_does_not_exist_is_reported_and_the_listener_ends_with_no_thread_left`
+  in `tests/test_voice_commands.py`; the refusal of a second server start on
+  the same port is checked there too.
 - Limits: the spoken column is one synthetic voice and one complete
   clip per sentence. No count has been taken with a person's voice or
   through the live session.
 
 Amendment, 2026-11-29. The counts above are of 2026-11-21, on
 `llama-server` with two slots and a context of 4,096. Since 2026-11-23 the
-notebook and its test run on the backend of `configs/models.toml`, which is
+notebook and its test ran on the backend of `configs/models.toml`, which was
 the NPU: FastFlowLM, the model tag's own context of 1,024 tokens, one request
 at a time. With the plain-word answer of 2026-11-27 (5.1, departure 6) the
 notebook's table gives, on the NPU, typed 29 of 30 ("pick up the yellow
 cylinder" comes back as `cylinder`, without its colour) and spoken 27 of 30;
 on the integrated graphics typed 30 of 30 and spoken 28 of 30
-(TESTING_LEDGER.md, 2026-11-27). The test still requires the typed count to
-be complete, so it fails on the NPU.
+(TESTING_LEDGER.md, 2026-11-27). The test still required the typed count to
+be complete, so it failed on the NPU.
 
-Amendment, 2026-12-14 (5.1, departure 7). The test passes on the NPU: typed
+Amendment, 2026-12-14 (5.1, departure 7). The test passed on the NPU: typed
 30 of 30, since the instructions say never to leave out a size or a colour
 ("pick up the yellow cylinder" keeps "yellow"). The spoken column is the
 recorded voice, one clip of 4.5 s per sentence: 29 of 30 on the NPU in the
 full suite's run of that day; the one wrong is "grab the bottle and hand it
 to me", heard word for word and answered `grip`. A sentence that is no
 command has no words heard in the spoken columns: Gemma writes "none" alone.
-The notebook's section 6, one sentence from the microphone, records 4.5 s.
-Since that day the notebook stores the outputs of that run for its sections
-1 and 3 to 5, where it stored those of an earlier run with espeak-ng (26 of
+The notebook's section 6, one sentence from the microphone, recorded 4.5 s.
+Until its removal the notebook stored the outputs of that run for its sections
+1 and 3 to 5, where it had stored those of an earlier run with espeak-ng (26 of
 30 spoken). Seconds per request in the stored run, least, middle, most: 0.65,
 1.04, 1.97 typed and 1.26, 1.60, 2.58 spoken; the first request after the
 server's start, the typed sentence of section 3, took 4.99 s.
 Detail: [`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-12-14-recorded-voice).
+
+Amendment, 2026-12-17 (the user's choice that day: port the typed check of the
+removed notebook). `tests/test_gemma_voice_table_integration.py` sends the 30
+sentences of the table, typed, to the real Gemma server on each backend, and
+each answer must give its expected command, for a pick its object, and the
+place where the table names one. Measured that day: 30 of 30 right on the NPU
+(0.63 to 2.00 s per request) and 30 of 30 right on the integrated graphics
+(0.14 to 0.51 s); the run took 55.84 s in all. The time limits of the test
+(140 s and 50 s) are twice the projections from one measured request per
+backend, and are written in the test's docstring. The spoken column of the
+notebook is not carried over; the recorded-voice counts above stand.
 
 <a id="s-4-7-sentences-through-gemma-to-the-three-cube-test"></a>
 ### 4.7 Sentences through Gemma to the three-cube test
@@ -532,7 +545,7 @@ decision 9, tested on its own on the user's word). The client
 (`so101_smolvla_sam3.voice.commands.VoiceCommands`) runs in the main process
 and starts its own Gemma server on the runner's port of
 `configs/voice.toml` (8083), so a server the user runs on the default
-port (8082, the notebook's) is left alone; until 2026-11-22 it ran as a
+port (8082, the demo's) is left alone; until 2026-11-22 it ran as a
 worker process in the other workshop's environment. The runner's
 switches are `--sentences
 built-in` (ten phrasings per colour, section of `cube_commands.py`) or
@@ -940,7 +953,7 @@ flowchart LR
        `llama-server` two of the 37 spoken sentences are answered "blue
        cube"); a colour can be left out ("pick up the yellow cylinder",
        typed, gives `cylinder` on the NPU, so the voice notebook's typed
-       table is 29 of 30).
+       table was 29 of 30 on 2026-11-27; it is 30 of 30 on the NPU since 2026-12-14, section 4.6).
   7. The test voice, the listening rules and two changes to the answer,
      2026-12-14, on the user's request to apply the fixes of
      `~/GitHub/listening_and_seeing` (the project that `voice_intent`
@@ -958,7 +971,7 @@ flowchart LR
        section 6).
      - **The longest sound of a request is 4.5 s** (`longest_sound_s` in
        the `request` section of `configs/voice.toml`, the one place for
-       it): the test voice's clip, the notebook's one-sentence recording,
+       it): the test voice's clip, the one-sentence recording of the voice notebook, removed on 2026-12-17,
        and a pick command that goes on after a pause, which is asked about
        with the earlier window in front. It was 6 s. On the NPU a request
        and its answer share 1,024 tokens; with 6 s of sound two of three
@@ -1394,7 +1407,7 @@ reported with its count and decides the next step named in its row.
 | M5 | Gemma server, SAM 3 and SmolVLA running together on the integrated graphics: memory in use and time per control step, against SmolVLA alone | Reported; the pass value is the user's | The order of work in a control step is changed before any model is changed |
 | M6 | Time from the end of a spoken "stop robot" to the arm standing still, with all parts running, against voice alone | No slower than voice alone by more than 0.5 s | Voice gets the graphics chip first; SAM 3 skips pictures |
 | M7 | The unchanged checkpoint on what it was not trained for: a ball and a cylinder into the bin; two cubes of one size stacked; a third cube onto a stack of two | Reported. Known: 24 of 60 for its one trained stacking pair | Stacking is fine-tuned before tasks 2 and 3 are built |
-| M8 | Gemma turns typed and spoken commands for the three tasks into the extended fields. Done for "learn the stack" and "rebuild the stack" beside the commands it has today: typed 19 of 20, spoken 17 of 20 (section 4.4). Done for `pick_place` with object and place in two forms: object and place right in 8 of 8 typed in both, spoken 7 of 8 with the grammar and 8 of 8 as Gemma's own tool call (section 4.5). Open: a second object for stacking; the same sentences in a person's voice through the microphone loop (the notebook of section 4.6 has the cells for it; no count taken); that the transcript and the command of each are shown (section 5.1) | Reported per field, against written expected fields | The grammar is narrowed |
+| M8 | Gemma turns typed and spoken commands for the three tasks into the extended fields. Done for "learn the stack" and "rebuild the stack" beside the commands it has today: typed 19 of 20, spoken 17 of 20 (section 4.4). Done for `pick_place` with object and place in two forms: object and place right in 8 of 8 typed in both, spoken 7 of 8 with the grammar and 8 of 8 as Gemma's own tool call (section 4.5). Open: a second object for stacking; the same sentences in a person's voice through the microphone loop (the live demo notebook of section 4.8 has the microphone; no count taken); that the transcript and the command of each are shown (section 5.1) | Reported per field, against written expected fields | The grammar is narrowed |
 | M9 | Optional: Gemma chooses an object in a picture with SAM 3's outlines drawn and numbered, for commands the scene facts cannot settle ("the cube next to the ball") | Reported | Such commands are answered with a question back |
 
 Order: M1 and M2 first, because they need neither SAM 3 nor Gemma and
@@ -1476,7 +1489,7 @@ section 5.2. Pass counts are still the user's (decision 4). Detail:
   weights as such are ruled out; the shift is FastFlowLM's arithmetic on
   an entry the instructions make borderline (six stop-like phrases listed
   as `unknown`). The voice notebook's test
-  (4.6) was red on the NPU backend for this sentence. Closed on
+  (4.6, removed on 2026-12-17) was red on the NPU backend for this sentence. Closed on
   2026-11-23 by the user's word and the reworded `stop` entry (5.1).
 - A lone spoken "stop" (half a second in the synthetic voice) and "stop
   now" are not made out as words by the model on either backend and so
@@ -1507,17 +1520,16 @@ section 5.2. Pass counts are still the user's (decision 4). Detail:
   compares the command's name, not its
   arguments. Seen in one stored run: "pick up the small red cube and
   put it in the box", 3.2 s long in the synthetic voice, played into
-  the live session (job `notebook-kernel-1795276154`; its outputs are
-  in Jupyter's autosave copy
-  `notebooks/.ipynb_checkpoints/voice_control_test-checkpoint.ipynb`,
-  which is not in git). The session showed "pick up the small red
+  the live session (job `notebook-kernel-1795276154`; its outputs were in
+  the voice notebook's autosave copy, which was not in git and was removed on
+  2026-12-17). The session showed "pick up the small red
   cube" and `pick_place` with "small red cube", without the place, and
   nothing after it. The later windows were not logged, so that they
   were refused is read from the code, not seen. Not tested with a
   person's voice. The loop and the filter are the branch's in what they
   do (commit `6cc7eae`; since 2026-11-22 in `microphone.py`, 5.1). One
   complete clip, as in section 4.5 and in the
-  notebook's section 6, is not affected. Decision 11.
+  voice notebook's section 6, removed on 2026-12-17, is not affected. Decision 11.
   Closed on 2026-11-23 on the user's word ("once the VAD detected voice
   it should be sent to the gemma4 without delay", "review the entire
   audio input mechanism"): the session no longer sends windows on a

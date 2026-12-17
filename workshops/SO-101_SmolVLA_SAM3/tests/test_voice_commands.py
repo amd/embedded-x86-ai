@@ -674,3 +674,18 @@ def test_an_utterance_is_sent_at_the_test_voices_level_and_silence_is_not_blown_
     assert at_level(bytes(640), 0.5, 20) == bytes(640) and at_level(b"", 0.5, 20) == b""
     settings = load_settings()
     assert settings.listening["sent_peak"] == settings.synthetic_voice["peak"]  # the level Gemma was measured with
+
+
+def test_a_microphone_that_does_not_exist_is_reported_and_the_listener_ends_with_no_thread_left():
+    """The listener's side of the live session: a microphone that cannot be opened sets ``opened`` and ``error``
+    (so the caller does not wait), and ``stop`` ends the request thread that waits for speech. Nothing
+    answers on the client's port, and no request is sent."""
+    client = GemmaClient("http://127.0.0.1:9", backend="npu")
+    listener = Listener(client, device="no-such-microphone", settings=load_settings())
+    try:
+        listener.start()
+        assert listener.opened.wait(60), "the listener did not report within 60 s"
+        assert listener.error and "no-such-microphone" in listener.error, listener.error
+    finally:
+        listener.stop()  # raises when a thread still runs after the stop
+        client.close()

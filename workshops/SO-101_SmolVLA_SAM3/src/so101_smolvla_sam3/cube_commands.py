@@ -36,8 +36,8 @@ OTHER_COLOURS = frozenset(
 # Ten ways to ask for one cube, with the colour left open: the verbs pick up,
 # put, grab, place, move, take; the place as box, bin, container or not named;
 # and a filler word or two. None is among the examples in the instructions to
-# the model (so101_smolvla_sam3/voice/intents.py) or in the voice notebook's
-# table (so101_smolvla_sam3/voice/examples.py).
+# the model (so101_smolvla_sam3/voice/intents.py) or in the tables of the voice
+# tests (so101_smolvla_sam3/voice/examples.py).
 TEMPLATES = (
     "pick up the {colour} cube and put it in the box",
     "put the {colour} cube in the bin",
@@ -77,7 +77,7 @@ class CubeChoice:
 
 
 def call_text(command: str, object_words: str = "", place: str = "") -> str:
-    """A command with its fields, written the way the voice notebook writes a call."""
+    """A command with its fields, written as a call: the command's name, then its object and place when given."""
     arguments = [
         f"{name}: {value}"
         for name, value in (("object", object_words), ("place", place))

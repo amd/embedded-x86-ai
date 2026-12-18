@@ -167,10 +167,7 @@ that fail are of one wording, "next, the red cube goes into the box": it is
 answered "none" for all three colours on the integrated graphics and for red
 and blue on the NPU, so no cube moves. No spoken sentence moved a cube it does
 not name: the question ("is the red cube in the box") and the negation ("do
-not pick up the red cube") are refused on both backends. Until 2026-12-14 the
-test voice was the espeak-ng synthesiser; with it 34 of the 37 were right on
-both backends, and that question was read as a pick of the red cube
-([the ledger](TESTING_LEDGER.md#t-2026-11-27-plain-words-and-continuous-listening)).
+not pick up the red cube") are refused on both backends.
 
 To run it (after `make setup`; with `--sentences` the Gemma server is started
 on port 8083 and stopped by the run):
@@ -419,6 +416,8 @@ Gemma 4 on the NPU (FastFlowLM, the backend as it is in git) and the SAPIEN twin
 
 Why 10.1.0: the reference `sam3-tracker-rocm` v0.4.0-rc1 accepts exactly one combination, MIGraphX 2.18.0 for ROCm 10.1.0 with its plug-in for ONNX Runtime (`SUPPORTED_STACK` in its `tracker/ort_plugin_ep.py`), and refuses to finish a model build with any other. Its development branch named the same combination on 2026-12-09. So that both Python environments are on one release, `.venv` is on ROCm 10.1.0 as well. Both move together when the reference has a release for a newer ROCm. On 2026-12-09 `.venv` was tried on ROCm 10.2.0 and put back the same day (`DEVELOPMENT_LEDGER.md`, that date); SAM 3 on ROCm 10.2.0 was not tried.
 
+After the machine is suspended, HIP's event timer reports zero until the next restart, on ROCm 10.1.0 and on 10.2.0. MIOpen then fails on a convolution it has not timed before, with "Invalid elapsed time" ([ROCm/MIOpen issue 3964](https://github.com/ROCm/MIOpen/issues/3964); [the ledger](TESTING_LEDGER.md#t-2026-12-09-rocm-10-2)). A convolution it has already timed is unaffected, and SAM 3's process does not time them (`scripts/run_sam3_reference.sh`).
+
 In `.venv-sam3` the order of imports decides whether a process survives
 them. With `migraphx` imported before `torch`, the import of Python's
 `sqlite3` module ends the process with a segmentation fault (measured on
@@ -503,194 +502,9 @@ make test   # which runs, on $DISPLAY (:0 if unset; a virtual display from xvfb-
 env DISPLAY=:0 PYTHONPATH=src .venv/bin/python -m pytest tests -v --tb=short -rA -s
 ```
 
-The whole suite takes about 23 minutes (1377 s for its 627 tests on
-2026-12-17, on the second machine named below; 963 s for the 512 tests of
-2026-12-14) and uses the real Gemma 4, SAM 3, SmolVLA and the SAPIEN twin where a test is
-about them; such a test is skipped, with the reason, when its setup is not on
-the machine. It opens the microphone and, for a few of its tests, the small
-utilization window on the screen: leave that window alone while the suite
-runs, a click on its "×" fails the test that opened it. The desktop may be in
-use: the test of the table's graphics row starts a load of its own and asks
-that the graphics are at least 50 % busy inside it, at least 30 points more
-than before it, and draw more power. (Until 2026-12-14 it asked for less than
-10 % before the load and failed whenever an editor or a browser was drawing.)
+The suite uses the real Gemma 4, SAM 3, SmolVLA and the SAPIEN twin where a test is about them, and skips that test, with the reason, when its setup is not on the machine. It opens the microphone. A few tests open the utilization window: leave that window alone, because a click on its "×" fails the test that opened it. The desktop may stay in use; the test of the table's graphics row starts a load of its own.
 
-The last full run, on 2026-12-14
-([the ledger](TESTING_LEDGER.md#t-2026-12-14-recorded-voice)): 512 tests,
-511 passed, 1 expected failure, none failed and none skipped. The expected
-failure is a known defect that its test keeps on record: the bin tasks of
-the SAPIEN twin place the cube where the resting hand is on 12 of 200 seeds
-with the 40 mm cube and on 3 of 200 with the 20 mm cube
-(`tests/test_sapien_env_integration.py`).
-
-On a second machine with the same processor, where the workshop was set up
-on 2026-12-15 with `make setup`
-([the ledger](TESTING_LEDGER.md#t-2026-12-15-setup-and-suite-on-a-second-machine)),
-the full run of 2026-12-17
-([the ledger](TESTING_LEDGER.md#t-2026-12-17-the-whole-suite-at-a307143)):
-627 tests, 605 passed, 21 skipped, 1 expected failure (the same), none
-failed, in 1377 s. The full run before it there, on 2026-12-16
-([the ledger](TESTING_LEDGER.md#t-2026-12-16-suite-on-the-second-machine)),
-before the tests with a browser in them were written: 546 tests, 524
-passed, 21 skipped, the same expected failure, none failed, in 923 s.
-Skipped in both: 11 tests of the `igpu` voice backend, whose
-`llama-server` `make setup` does not build while `backend = "npu"`, and 10
-tests of the utilization table, which need that machine's thresholds in
-`tests/utilization_machines.py`. One test file was added after the run of
-2026-12-17, `tests/test_demo_view_in_an_editors_kernel.py` (8 tests,
-described below); the suite collects 635 tests in 55 test files with it and
-was not run whole since. The new file ran with the fifteen other test files
-that need no model
-([the ledger](TESTING_LEDGER.md#t-2026-12-17-the-live-view-in-an-editors-kernel)):
-333 tests, 333 passed, none failed, in 216 s.
-
-The demo notebook is run in two situations, because on 2026-12-16 it failed
-twice for a person at another computer while its one test passed
-([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-two-errors-put-back)).
-`tests/test_demo_notebook.py` runs it once on the machine itself, on a
-display, and once the way it failed: in the launcher's JupyterLab without a
-display, with the picture and a typed command asked on
-JupyterLab's port only. The first run runs all the cells and then its start
-cell and live cell a second time, as "Run All" run twice in one kernel (the
-second start has to end the first demo and say what stopped, and the demo is
-running when the cells end), and nbconvert then shuts the kernel down; the
-second run ends by killing the kernel with SIGKILL. In both, Gemma's server,
-the SAM 3 worker and the simulator's worker have to end, each awaited on its
-own, and no Gemma server may answer on its port
-(`tests/test_process_lifetime.py` has the same with no model, and the tests of
-the registry of leftovers). Since 2026-12-16 that second run also speaks a
-command the way the live view's output sends a browser's microphone: the
-recorded voice says "put the green cube in the bin" in frames of 20 ms on a
-WebSocket to JupyterLab's port, the real Gemma has to hear it, and the green
-cube has to end in the bin, read from the browser's sound
-([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-browsers-microphone)). No
-browser is in that run. A third test of the file has one
-([the ledger](TESTING_LEDGER.md#t-2026-12-16-a-browser-in-front-of-the-real-gemma)):
-the notebook runs the same way, then Chromium and Firefox, one after the
-other, draw the live cell's output in JupyterLab's page, with nothing
-pressed, and a recorded sentence is played into a sound device of 48 kHz
-that the browser captures; the real Gemma has to hear what the browser sends.
-The sentence is "pick up the <colour> cube", once for the red, the green and
-the blue cube, each on the layout of the start, and the cube it names has to
-end in the bin: six cases, three cubes in two browsers. Until 2026-12-16 it
-spoke one sentence, for the green cube; that day a person said "pick up the
-green cube" three times and the arm picked the blue cube, then none, then
-the green one. It is skipped without PipeWire's programs, and each browser's
-case without that browser. Without a model,
-`tests/test_meters_without_display.py` runs the start cell's own lines without
-a display, and `tests/test_demo_page_relay.py` asks the real JupyterLab for a
-page's picture and actions the way a browser on another computer does. With
-either error put back, these two files fail, and so does the second run of
-the notebook.
-
-Since 2026-12-16 three test files have a browser in them
-([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-browsers-microphone)).
-`tests/test_demo_view_in_firefox.py` draws the live view's output in the page
-of the launcher's JupyterLab, in Firefox without a window (driven through
-geckodriver; skipped where either is not installed), and uses it as a person
-does: the picture has to load from JupyterLab's port, a typed command and "new
-layout" have to reach the demo, and the output, with nothing
-pressed, has to send Firefox's stand-in microphone, a tone of 1000 Hz,
-which has to arrive as that tone in the listener's frames. Its first runs
-found two defects that no other test had seen: the microphone's script named
-`URL`, which in the script of an attribute is the document's address, and
-Firefox never drew the picture's last frame.
-`tests/test_demo_view_in_chromium.py` draws the same output in Chromium
-without a window (driven through its DevTools protocol; skipped where no
-Chromium is found: none is installed by `make setup`, and on the machine of
-the ledger it is the Chrome that the Node package puppeteer keeps in its
-cache). It reads the picture's pixels from the page: after each frame the
-demo shows, and after the view is closed (as `DemoStack.close` does), the picture on the page has to be that frame.
-Chromium, too, never drew the last frame, and drew every other one frame
-late. The output has to send Chromium's stand-in microphone as well, with
-nothing pressed. Both browsers keep their own autoplay policy, and the page
-has to have had no key and no click when the sound arrives. In both
-browsers the output is drawn a second time while the first one's start is
-under way, once in each of the two steps the start waits for before its
-connection (the browser's microphone, the audio worklet), and once while
-the first one sends: the earlier output then has to hold no microphone, the
-page has to have opened one connection, the later output's, and the demo
-has to have been told of no failure. In Firefox four more cases: a browser
-that holds the audio context back has to say so under the picture and to
-start the sound at the next click or key; a browser that may not use its
-microphone has to say why under the picture and in the picture's
-transcript; when the browser ends the microphone, the sending has to end
-and the line has to say what turns it on again; and an output whose demo is
-gone has to ask for no microphone.
-`tests/test_browser_microphone_device.py` plays the recorded voice into a
-sound device (a PipeWire loopback that `tests/sound_device.py` makes;
-skipped without PipeWire's programs) that each of the two browsers captures
-at 48 kHz, with nothing pressed and the demo's own listener reading:
-the green cube has to end in the bin. Without a browser,
-`tests/test_browser_sound.py` and `tests/test_demo_page_relay.py` send the
-recorded voice the way the output's script does, to a listener with the real voice
-detector and a stand-in for Gemma, up to the cube in the bin. Not in any
-automated test: the browser's own question whether the page may use the
-microphone, a person's voice at a real microphone, JupyterLab's drawing of a
-cell's output (the tests put the output's HTML into JupyterLab's page), a
-browser other than Firefox and Chromium, and a browser on another computer
-than the kernel's.
-
-Since 2026-12-17 `tests/test_demo_view_in_an_editors_kernel.py` has the live
-view in a kernel that VS Code or Cursor started
-([the ledger](TESTING_LEDGER.md#t-2026-12-17-the-live-view-in-an-editors-kernel)).
-It starts a kernel of its own with `VSCODE_CWD` in its environment, runs the
-live cell on a stand-in session, and reads the messages the
-kernel sends to a notebook page: the cell has to show widgets and no output
-that names the kernel's server; the image widget has to hold the demo's
-picture, and after `DemoStack.close` the one that says "stopped"; a text entered in the
-box, as the page sends it, has to be taken as a command and the box emptied;
-"new layout" has to act; and `DemoStack.close`, which the next start calls on
-the demo before it, has to print a line for every part, show nothing to press,
-and find nothing running when it is called again.
-Five more cases set an environment in the test's own process, show the live
-view there, and read which of the two ways each is shown:
-widgets with `VSCODE_CWD` and with `VSCODE_PID`, the HTML output with
-`VSCODE_IPC_HOOK_CLI` and neither of the two (a shell in the editor's
-terminal), with none of the three, and with `VSCODE_CWD` in a kernel of the notebooks' server.
-`tests/conftest.py` takes the two variables out of the environment of every
-other test, so that the suite gives the same result from the editor's own
-shell and from a terminal. Not in it: VS Code or Cursor itself.
-
-The waits of these test files have four limits, named in `tests/limits.py`
-and measured on 2026-12-16
-([the ledger](TESTING_LEDGER.md#t-2026-12-16-the-test-run-that-did-not-end)):
-10 s for an event of the machine's own programs (longest measured: 0.44 s),
-20 s for one command to a browser (1.28 s), 20 s for a spoken sentence acted
-on (2.89 s), 60 s for JupyterLab or a kernel started or ended (21.4 s). A
-limit is of the whole wait, also where the wait is a loop of reads: on
-2026-12-16 a test read a browser's sound until its end with a limit on each
-read and none on the loop, and did not end. `tests/test_limits.py` puts a
-sender that never stops, a program that never says the awaited line and a
-page that keeps the browser busy in front of these waits; each has to end at
-its limit. Beside its own waits every test of the suite has one limit,
-1200 s for the test with its fixtures (pytest-timeout, `timeout` in
-`pyproject.toml`; the whole suite ran with it on 2026-12-17 and no test
-reached it): a test over
-it fails at the line where it stands, and the run goes on to the next test.
-Without the plugin pytest refuses to run; `make setup` installs it.
-
-The three failures the suite had from 2026-11-27 to 2026-12-09 are gone:
-
-- the spoken cube test, on the NPU and on the integrated graphics: with the
-  recorded voice no spoken sentence moves a cube it does not name (the
-  question "is the red cube in the box" picked the red cube before);
-- the typed table of the voice notebook (removed on 2026-12-17) was 30 of 30 on the NPU, and `tests/test_gemma_voice_table_integration.py` now sends its typed sentences to the real Gemma on both backends (30 of 30 on the NPU and on the integrated graphics, 2026-12-17): "pick up the
-  yellow cylinder" keeps its colour since Gemma's instructions say never to
-  leave out a size or a colour.
-
-A fault of this machine to know about: after the machine was suspended,
-HIP's event timer reports zero until the next restart, on ROCm 10.1.0 as on
-10.2.0 (an open report at AMD,
-[ROCm/MIOpen issue 3964](https://github.com/ROCm/MIOpen/issues/3964)).
-MIOpen, the convolution library PyTorch uses on AMD graphics, then cannot
-time a convolution it meets for the first time and fails with "Invalid
-elapsed time". A convolution MIOpen has stored a result for is not
-affected: SmolVLA's is stored for ROCm 10.1.0 since November. On 2026-12-09
-this failed the demo notebook's test while `.venv` was on ROCm 10.2.0 for a
-trial ([the ledger](TESTING_LEDGER.md#t-2026-12-09-rocm-10-2)); the full run
-above has that test passing. SAM 3's process sets MIOpen's fast mode, which
-does not time (`scripts/run_sam3_reference.sh`).
+The latest full run, and the one expected failure, are in [the ledger](TESTING_LEDGER.md#t-2026-12-17-the-whole-suite-at-a307143). One test is stopped after 1200 s and the run continues (`timeout` in `pyproject.toml`). `make setup` installs that plugin, and pytest refuses to run without it.
 
 ## Utilization and power table
 

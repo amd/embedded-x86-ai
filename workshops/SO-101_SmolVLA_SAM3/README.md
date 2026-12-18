@@ -109,12 +109,21 @@ skips stage 1.
 
 | Stage | Input | What happens | Model or program |
 |---|---|---|---|
-| 1. Listen to the environment | The microphone's sound, in frames of 20 ms | Silero's network, convolution layers followed by an LSTM (long short-term memory, a recurrent layer), does VAD (voice activity detection): it gives every frame a probability of speech. A buffer keeps the newest sound and which speech no request has held yet. Nothing waits for the speaker to stop: whenever Gemma is free it gets the newest 3 s, cut at the speaker's last short pause, and only when that part holds speech no earlier request held. The silence in front of a sentence that has just begun is not sent. (The batch runner's test voice, one recording per sentence, sends one 4.5 s clip per sentence instead.) | Silero VAD 6.2.3, on the CPU (ONNX Runtime), `src/so101_smolvla_sam3/voice/microphone.py`; the buffer is a program, `src/so101_smolvla_sam3/voice/continuous.py` |
-| 2. Understand the command | The sound from stage 1, or the typed sentence | Gemma 4 answers in one fixed shape, a line of plain words: the word `none` alone when the sentence is no command; otherwise the command with its object and place (`pick red cube box`), a colon, and what it heard. The words an object and a place can be made of are a closed list (`src/so101_smolvla_sam3/voice/intents.py`); the shape is held by a pattern in the request. A pick that names no object yet ("pick up") is written as `pick` alone and is no command: nothing is delivered until the object has been said. A command is delivered once per spoken sentence, `stop` every time. `stop` is recognised and shown; it does not interrupt a pick that is running (`SPEC.md`, section 10). | Gemma 4 E4B, run by FastFlowLM on the NPU (the neural processing unit), through this workshop's voice client, `src/so101_smolvla_sam3/voice/`. The integrated graphics is the other choice: [Configuration](#configuration) |
-| 3. Choose the cube | Gemma's fields | The one colour in the object field selects the cube. "The cube", "red ball", two colours, a question or another command are refused and nothing moves. The place is recorded but not used, because a pick always ends in the bin. | `src/so101_smolvla_sam3/cube_commands.py` |
-| 4. Outline the cubes | Both camera pictures, each time SmolVLA plans (every 50 steps) | SAM 3 outlines everything that matches the phrase "cube"; the colour inside an outline tells which cube it is. | SAM 3, `sam3-tracker-rocm` compiled with MIGraphX, in `.venv-sam3` |
-| 5. Hide the other cubes | The chosen cube and SAM 3's outlines | The two cubes the command does not name are painted over with the empty table and bin, in the top and the wrist picture. | `src/so101_smolvla_sam3/picture_editor.py` |
-| 6. Move the arm | The edited pictures and the trained sentence | SmolVLA predicts 50 joint targets per plan, 400 steps per command. The simulator's rule decides when the cube counts as placed. | SmolVLA `Harrysunshine/so101-smolvla-sim-real-10task`, SAPIEN twin |
+| 1. Listen to the environment | Microphone audio (20 ms frames) | Detects speech and sends the newest 3 s window when Gemma is free | Silero VAD 6.2.3 (CPU, ONNX Runtime); audio buffer (`voice/continuous.py`) |
+| 2. Understand the command | Audio from stage 1, or typed text | Returns a fixed-format command line (`pick <obj> <place>: <heard>` or `none`) | Gemma 4 E4B via FastFlowLM (NPU) or `llama-server` (iGPU) |
+| 3. Choose the cube | Gemma's fields | Selects the named cube colour; refuses ambiguous or non-pick commands | `cube_commands.py` |
+| 4. Outline the cubes | Top & wrist camera images (every 50 steps) | Outlines every cube; colour inside each outline identifies the cube | SAM 3 (`sam3-tracker-rocm`, MIGraphX, `.venv-sam3`) |
+| 5. Hide the other cubes | Chosen cube + SAM 3 outlines | Paints over the two unnamed cubes with empty table/bin in both views | `picture_editor.py` |
+| 6. Move the arm | Edited images + trained sentence | Predicts 50 joint targets per plan (400 steps per command) | SmolVLA (`Harrysunshine/so101-smolvla-sim-real-10task`), SAPIEN twin |
+
+**Stage details:**
+
+- **1. Listen to the environment** (`src/so101_smolvla_sam3/voice/microphone.py`, `src/so101_smolvla_sam3/voice/continuous.py`): Silero's network, convolution layers followed by an LSTM (long short-term memory, a recurrent layer), does VAD (voice activity detection): it gives every frame a probability of speech. A buffer keeps the newest sound and which speech no request has held yet. Nothing waits for the speaker to stop: whenever Gemma is free it gets the newest 3 s, cut at the speaker's last short pause, and only when that part holds speech no earlier request held. The silence in front of a sentence that has just begun is not sent. (The batch runner's test voice, one recording per sentence, sends one 4.5 s clip per sentence instead.)
+- **2. Understand the command** (`src/so101_smolvla_sam3/voice/`, [Configuration](#configuration)): Gemma 4 E4B, run by FastFlowLM on the NPU (the neural processing unit) or on the integrated graphics, answers in one fixed shape, a line of plain words: the word `none` alone when the sentence is no command; otherwise the command with its object and place (`pick red cube box`), a colon, and what it heard. The words an object and a place can be made of are a closed list (`src/so101_smolvla_sam3/voice/intents.py`); the shape is held by a pattern in the request. A pick that names no object yet ("pick up") is written as `pick` alone and is no command: nothing is delivered until the object has been said. A command is delivered once per spoken sentence, `stop` every time. `stop` is recognised and shown; it does not interrupt a pick that is running (`SPEC.md`, section 10).
+- **3. Choose the cube** (`src/so101_smolvla_sam3/cube_commands.py`): The one colour in the object field selects the cube. "The cube", "red ball", two colours, a question or another command are refused and nothing moves. The place is recorded but not used, because a pick always ends in the bin.
+- **4. Outline the cubes**: Each time SmolVLA plans (every 50 steps), SAM 3 outlines everything that matches the phrase "cube"; the colour inside an outline tells which cube it is.
+- **5. Hide the other cubes** (`src/so101_smolvla_sam3/picture_editor.py`): The two cubes the command does not name are painted over with the empty table and bin, in the top and the wrist picture.
+- **6. Move the arm**: SmolVLA predicts 50 joint targets per plan, 400 steps per command. The simulator's rule decides when the cube counts as placed.
 
 ### Automated testing
 
@@ -190,233 +199,18 @@ what Gemma heard, its call and the cube chosen.
 
 ### Live demo
 
-`notebooks/pick_place_demo.ipynb` runs the same use case with a person at the
-microphone: say which cube goes next and watch the six pictures of the feeds
-video live, with a voice meter, the transcript of what Gemma heard and called,
-the command's progress and the gripper's jaw opening, beside the utilization
-and power window. A kernel without a display, as with the editor connected
-to the machine over SSH, has no such window: the demo says so and runs
-without it. Under the text box and the button the live view prints
-three example commands, one per cube (`EXAMPLE_COMMANDS` in
-`src/so101_smolvla_sam3/demo_view.py`). The pick-and-place loop is the one the test runs
-(`src/so101_smolvla_sam3/pick_place.py`); the notebook, the batch runner and the
-tests share it. `notebooks/run_notebooks.sh` runs `make setup` and opens
-JupyterLab; `tests/test_demo_notebook.py` runs the notebook against the real
-Gemma, SAM 3 and SAPIEN.
+`notebooks/pick_place_demo.ipynb` runs the same pick-and-place pipeline (`src/so101_smolvla_sam3/pick_place.py`) interactively by voice or typed commands. It displays six live tiles (top and wrist cameras: raw, SAM 3 outlines, and edited input to SmolVLA), a voice meter, transcript, pick progress, gripper status, and—when the kernel has a display—the utilization and power window.
 
-The live cell shows the picture, the text box and a "new layout" button in one of two
-ways: in JupyterLab as an ordinary output that asks a server inside the
-kernel, and in a kernel that VS Code or Cursor started as notebook widgets
-(the paragraph after the next one).
+How the live view and microphone work depends on where you open the notebook:
 
-In JupyterLab they are no notebook widgets. A small
-server inside the notebook's kernel (`src/so101_smolvla_sam3/demo_page.py`, on
-127.0.0.1 only, its address guarded by a random token) streams the picture,
-each frame pushed when it is drawn and followed at once by the line that
-separates it from the next and by the head of the next part (a browser draws
-a frame when what follows it has arrived: Firefox at that line, Chromium,
-the engine of Chrome and of the notebook page of VS Code and Cursor, at that
-head; until 2026-12-16 both came with the next frame, every picture showed
-one frame late, and the last one, the one that says "stopped", never
-showed), and takes the typed command and the button; the cell shows an ordinary output that points
-at it. Running
-the live cell a second time is safe, in JupyterLab and in the editor: it
-shows the same picture again and opens no second microphone.
+| Environment | Live view | Microphone |
+|---|---|---|
+| **JupyterLab** (`notebooks/run_notebooks.sh`) | HTML output relayed through JupyterLab's port (works from another computer over one port) | **Browser's microphone** (starts automatically once allowed; works from another computer over `http://localhost` or HTTPS) |
+| **VS Code / Cursor** | Notebook widgets (`ipywidgets`) over the kernel connection (no extra ports) | **Kernel machine's microphone** only (editor webviews cannot access a microphone; over SSH, type commands or use JupyterLab) |
 
-That server's address, 127.0.0.1, is the machine the kernel runs on, and a
-browser on another computer does not reach it there (2026-12-16: JupyterLab
-started in a terminal of an editor connected over SSH; the live view showed
-"The picture is not being served"). So the JupyterLab that
-`notebooks/run_notebooks.sh` starts relays it: in a JupyterLab page the output
-asks JupyterLab's own server for the picture and the actions, and that server
-passes them on (`DemoPageRelay` in `src/so101_smolvla_sam3/notebook_server.py`,
-for a signed-in user only). A browser on another computer therefore needs the
-one port it already shows JupyterLab through.
-
-In a kernel that VS Code or Cursor started, the live cell shows the same
-picture, text box, button and line of example commands as notebook widgets
-(`DemoView.widgets` in `src/so101_smolvla_sam3/demo_view.py`: an `Image`, a
-`Text` and a `Button` of `ipywidgets`). Nothing stops the demo in either kind of
-kernel: it ends with its kernel (see below). The editor's Jupyter
-extension carries widgets between the kernel and
-the notebook page over the kernel's own connection. They open no port, so
-they are the same with the editor's window on the kernel's machine and on
-another computer. The kernel's server is not asked there, because the
-editor's notebook page runs on the computer of the editor's window, and
-127.0.0.1 in that page is that computer (2026-12-17, Cursor connected to the
-kernel's machine over SSH: the live view showed "The picture does not reach
-this page"; the picture's address answered on the kernel's machine and was
-refused in Cursor's browser, `ERR_CONNECTION_REFUSED`). The makers of the
-editor and of its Jupyter extension give this way
-([vscode-jupyter issue 11368](https://github.com/microsoft/vscode-jupyter/issues/11368)):
-"it's not safe to rely on automatic port forwarding for programmatic access
-to forwarded ports", and "With IPyWidgets, there are no custom ports open,
-IPyWidgets communicate over the Jupyter protocol". The demo takes a kernel
-for the editor's when its environment holds `VSCODE_CWD` or `VSCODE_PID` and
-the notebooks' server does not relay it (`by_kernel_connection` in
-`src/so101_smolvla_sam3/demo_page.py`); Panel reads the same two variables
-to know that VS Code started a kernel. Four things differ there from
-JupyterLab:
-
-- After the notebook was moved into another editor window, the picture, the
-  text box and the button are gone in it while the demo runs on (the
-  extension loads widgets from the notebook, never from a running
-  kernel): run the live cell again.
-- A command typed, or a button pressed, while another cell runs is taken
-  when that cell has ended. The picture goes on meanwhile.
-- The text box sends its text at Enter, and also when the box is left with
-  a text in it.
-- Every picture drawn, up to 10 a second, is sent to the notebook page; the
-  kernel's server sends a slow connection the newest picture only.
-
-Not measured: that VS Code or Cursor draws these widgets.
-`tests/test_demo_view_in_an_editors_kernel.py` starts a kernel with
-`VSCODE_CWD` set and reads what that kernel sends to a notebook page; no
-editor runs in it.
-
-Whose microphone the demo listens to is decided once, when the live cell
-calls `stack.listen()`, and holds until the demo ends (`DemoStack.listen` in
-`src/so101_smolvla_sam3/demo.py`). In a kernel of the JupyterLab that
-`notebooks/run_notebooks.sh` starts it is the microphone of the browser that
-shows the live view (`BrowserMicrophone` in
-`src/so101_smolvla_sam3/voice/microphone.py`): the person sits at that
-browser, which may run on another computer, where the microphone of the
-kernel's machine does not hear them (2026-12-16, in the browser of another
-computer: the typed command worked, the spoken one was not heard). In every
-other kernel (VS Code, Cursor, a terminal) it is the microphone of the
-machine the kernel runs on (`MachineMicrophone`); without one, commands are
-typed. The listener reads the one microphone from its start to its stop and
-never changes over to the other.
-
-The browser's microphone starts by itself, in a JupyterLab page: nothing is
-pressed, and the live view has no button for it. The picture's first frame
-from the demo starts it. The page asks the browser for its microphone
-(`getUserMedia`), with the browser's echo cancellation, noise suppression
-and gain control on, and the browser asks its user once whether this page
-may use it. Then the page makes an audio context at the 16 kHz the demo
-listens at, in which the browser resamples the sound, takes the samples in
-an audio worklet, and sends them, in the listener's frames of 20 ms, on a
-WebSocket to JupyterLab's own server, which passes them on to the kernel
-(`DemoSoundRelay` in `src/so101_smolvla_sam3/notebook_server.py`, for a
-signed-in user and a page of that server only).
-
-That order is the one the browsers' makers give, and it is why no key and
-no click is needed. `getUserMedia` asks for none
-([W3C, Media Capture and Streams](https://www.w3.org/TR/mediacapture-streams/#dom-mediadevices-getusermedia)):
-the browser's own question is its user's word. A browser holds an audio
-context back on a page that has had no key and no click
-([W3C, Web Audio API, "allowed to start"](https://www.w3.org/TR/webaudio-1.1/#allowed-to-start)),
-but not on a page that captures a microphone: Chrome, "while there is an
-active capture session, autoplay will be allowed"
-([Web Audio, Autoplay Policy and Games](https://developer.chrome.com/blog/web-audio-autoplay));
-Firefox, a page that is "actively capturing" (`IsActivelyCapturingOrHasAPermission`
-in its `dom/media/autoplay/AutoplayPolicy.cpp`); WebKit, the engine of Safari,
-has the same rule in its source (`shouldDocumentAllowWebAudioToAutoPlay` in
-`Source/WebCore/Modules/webaudio/AudioContext.cpp`: a document that is
-capturing) and was not measured here.
-Measured on 2026-12-16 with a sound device of this machine, on a page that
-had had no key and no click: the audio context ran at once in Chrome for
-Testing 158 and in Firefox 161 (`tests/test_browser_microphone_device.py`).
-A browser that holds the context back all the same is met as Chromium's
-[page on autoplay](https://www.chromium.org/audio-video/autoplay/) says:
-the line under the picture reads "The browser holds the microphone's sound
-back until you press a key or click on this page.", and the next key or
-click anywhere on the page starts the sound. Firefox does that with its
-stand-in microphone unless a preference counts the stand-in as a capture,
-which is how the tests reach this case.
-
-A line under the picture says what the microphone does: "Asking the browser
-for its microphone: allow it when the browser asks.", then "This browser's
-microphone is sent to the demo.", or why it is off, with "To turn the
-microphone on, run this cell again.". The voice meter's line reads
-"microphone off: see under the picture" until sound arrives, and then ends
-in "(browser)". The microphone is turned off with the browser's own control
-for it (the microphone symbol in the address bar), after which the browser
-ends the page's microphone and the line says so. One output
-holds the microphone of a window, the one drawn last: when the live cell is
-run again, the earlier output's start or sending ends there and leaves
-nothing behind that would send. One browser sends at a time: when a second
-one begins (another tab, the page loaded again), the first is ended, so
-that no sentence reaches Gemma twice. A failure in the browser (the user
-answered the browser's question with "no", or the browser has no
-microphone) stands in the line under the picture and in the picture's
-transcript, and the relay writes each connection's start, end and refusal
-into JupyterLab's terminal. A browser gives a page its microphone in a
-secure context only: `http://localhost`, the address of a forwarded port,
-is one; the machine's name or address with `http://` is not.
-
-**VS Code and Cursor hear no microphone of another computer.** In a kernel
-that VS Code or Cursor started, the demo hears only the microphone of the
-machine the kernel runs on. With the editor connected to that machine from
-another computer, for example over SSH, the microphone of the computer the
-person sits at is not heard: the person types, or uses the JupyterLab of
-`notebooks/run_notebooks.sh` in a browser there. The notebook's page in the
-editor cannot open a microphone. VS Code grants such a page, a webview, the
-clipboard permissions only, and the permission for a microphone (`media`)
-to its own window alone (`allowedPermissionsInWebview` and
-`allowedPermissionsInCore` in `src/vs/code/electron-main/app.ts`, read on
-2026-12-17 from VS Code's main branch; Cursor's build of that file was not
-read). The page's policy also allows an output images only, so a sound
-could not be sent from it either, and the widgets of the live view carry no
-sound. The notebook says this under its prerequisites and in section 2.
-
-Measured with the start described here and a stand-in for Gemma
-(2026-12-16, `tests/test_browser_microphone_device.py`): the recorded
-voice's "put the green cube in the bin", played into a sound device of
-48 kHz that Firefox 161 and Chromium 158 capture, reaches the listener
-without a break in the sound and with nothing pressed, and the green cube
-ends in the bin. Measured with the start described here and the real Gemma
-on the NPU (2026-12-16, one run of the third test of
-`tests/test_demo_notebook.py`): the recorded voice's "pick up the red
-cube", "pick up the green cube" and "pick up the blue cube", each played
-into that sound device and captured by Chromium 158 and by Firefox 161 with
-nothing pressed, after each browser's echo cancellation, noise suppression
-and gain control, were heard by the real Gemma as spoken, and the cube each
-sentence names ended in the bin: 6 scenarios, 6 passed, 0 failed, one
-sample of each. Not measured: a person's voice at a real
-microphone, and a browser on another computer. The notebook says in section
-2 and in a line its live cell prints that the microphone starts by itself.
-
-The notebook has no stop button and no stop cell: the demo ends when its
-kernel ends, whether the kernel is restarted, shut down or killed, or the
-JupyterLab that holds it is stopped. "Run All" therefore leaves the demo
-running. (Until 2026-12-17 the notebook's last cell stopped the demo when it
-was run; "Run All" ran it last, so it ended the demo it had just started and
-the live view read "stopped". Before that the cell showed a "stop everything"
-button, which in an editor's kernel stayed on "stopping everything" and said
-nothing, and the live view had a "stop" button of its own.)
-
-What ends each part is the operating system, not code in the kernel: a killed
-kernel runs nothing, no `finally` and no `atexit`
-(`src/so101_smolvla_sam3/process_lifetime.py`). Gemma's server is started
-through `setpriv --pdeathsig TERM`, which makes the operating system send it
-SIGTERM when the thread that started it ends. The SAM 3 worker and the
-simulator's worker end when the stream they read from the kernel ends. Closing
-a notebook or a browser tab may leave the kernel, and with it the demo,
-running.
-
-What an earlier start left is ended by the next start (`DemoStack.begin`,
-called by the first cell). First the demo this kernel started before, as
-`DemoStack.close` ends it: the live view with the browser's microphone, the
-listener, the session, the SAM 3 worker, the scene, Gemma's client and Gemma's
-server, with a line for each ("stopped", or "not running" for a part that was
-not started or is stopped already); a part that does not stop is named, and
-the others are stopped all the same. Then every process that the file
-`demo-processes.json` in the log folder (`notebooks/logs/`) names and that still runs as the very process it
-names, each said as "left over from an earlier start": the file holds each
-part's process number and the time that process started, so a number that the
-system has given to another program since is left alone. The utilization table
-is a program of its own that outlives kernels, on purpose; it is closed with
-its own "×".
-
-One thing the demo does and the batch runner does not: a command whose 400
-steps end while the cube is still in the gripper goes on until the
-simulator's rule says the cube is placed, and ends there. A command that ends
-without its cube placed, after its 400 steps with the gripper empty or at
-1000 steps, has given up: a program, not SmolVLA, opens the gripper and
-drives the arm back to the pose the layout started in, and the transcript
-says so. The batch
-runner's commands stay 400 steps, so its measurements are unchanged.
+- **Running cells again:** Re-running the live cell is safe—it re-displays the view without opening a second microphone. In VS Code/Cursor, if you move the notebook to another window, re-run the live cell to redraw the widgets.
+- **Ending the demo:** There is no stop cell, so **Run All** leaves the demo running. Restarting or shutting down the kernel ends Gemma, SAM 3, the simulator, and the utilization window automatically. Re-running section 1 also stops any leftover processes from an earlier start.
+- **Pick completion and recovery:** Unlike the 400-step batch runner, a live pick that still holds the cube at step 400 continues until placed (up to 1000 steps). If the cube is not placed, a scripted routine opens the gripper and returns the arm to its starting pose.
 
 ## Summary of employed AI methods and models
 
@@ -486,46 +280,50 @@ This is the placement of the settings as they are in git: `backend = "npu"` in
 `configs/models.toml`. Gemma can run on the integrated graphics instead, beside
 SAM 3 and SmolVLA; that is one line of that file ([Configuration](#configuration)).
 
-The launchers pin nothing yet: every process may use all 32 processors.
+The launchers cap thread pools to 4 threads (`OMP_NUM_THREADS=4`, `OPENBLAS_NUM_THREADS=4`, `MKL_NUM_THREADS=4`, `NUMEXPR_NUM_THREADS=4`), but do not pin processes to specific cores yet.
 Measured on one full layout (`TESTING_LEDGER.md`,
 [the measurement](TESTING_LEDGER.md#t-2026-11-22-core-placement)): with the
-default thread pools the run keeps about 16 processors busy, twelve of them
-torch's worker threads spinning in the main process while the policy runs on
-the graphics processor. Pinned to five physical cores (processors 0 to 9) with
-the pools capped to four threads (`OMP_NUM_THREADS=4`), the same layout
-finished 12 s sooner, with the same result step for step, on 1.7 processors'
-worth of work. The column "Dedicated CPUs" is that measured placement.
+default uncapped thread pools the run kept about 16 processors busy (twelve of
+them torch's worker threads spinning in the main process). Pinned to five
+physical cores (CPUs 0–9) with the 4-thread cap, the same layout finished 12 s
+sooner on 1.7 processors' worth of work. The CPU ranges in **Runs on** below
+show that measured placement.
 
-<table style="border-collapse: collapse">
-<thead>
-<tr><th style="background-color: rgba(128, 128, 128, 0.2); border: 1px solid rgba(128, 128, 128, 0.4)">Task</th><th style="border: 1px solid rgba(128, 128, 128, 0.4)">Model or algorithm</th><th style="border: 1px solid rgba(128, 128, 128, 0.4)">What it does</th><th style="border: 1px solid rgba(128, 128, 128, 0.4)">Runs on</th><th style="border: 1px solid rgba(128, 128, 128, 0.4)">Runtime and process</th><th style="border: 1px solid rgba(128, 128, 128, 0.4)">Dedicated CPUs (measured, to be applied)</th></tr>
-</thead>
-<tbody>
-<tr><td rowspan="3" valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Voice command</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Microphone and VAD (voice activity detection): 20 ms frames, Silero's network (convolution layers and an LSTM, on ONNX Runtime) gates each frame; nothing waits for the speaker to stop: whenever Gemma is free it gets the newest 3 s of sound, cut at the speaker's last short pause, with quiet background talk silenced (the demo and the voice tests)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">hears the room, decides which sound is speech</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Python, the microphone thread of the main process (<code>so101_smolvla_sam3.voice.microphone</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run; a fraction of one processor</td></tr>
-<tr><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Gemma 4 E4B with its audio encoder</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">understands user intent and produces robot commands</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">NPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">FastFlowLM <code>flm serve gemma4e-flash:e4b</code> (Q4_1, XDNA 2 through the <code>amdxdna</code> driver and XRT), a child of the main process, on a port of <code>configs/voice.toml</code> (8082 for the demo, 8083 for the batch runner and the tests). The answer is read as it is written, and the call (command, object, place) comes first in it: the pick starts when the call is complete, the words Gemma heard follow; "none" has no words after it. Seconds over 37 sentences, median (<a href="TESTING_LEDGER.md#t-2026-12-14-recorded-voice">the ledger</a>): to the call 0.79 typed, 1.38 spoken; to the end of the answer 1.49 and 2.16. Heard through the listening session, on a track of twelve recorded sentences, a command's call came 1.23 to 1.79 s after its last word in a quiet room (median 1.38 s) and 1.49 to 2.94 s beside a second voice that does not stop talking (median 1.85 s); all ten commands arrived and no false one, one run each. A request and its answer share 1,024 tokens: the instructions take 870, 4.5 s of sound 130, and the longest answer of the tests 21. The NPU decodes at 13 to 14 tokens per second; the answer is a line of plain words whose call is three to seven tokens</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run; at most two threads busy</td></tr>
-<tr><td style="border: 1px solid rgba(128, 128, 128, 0.4)">The test's recorded voice (one sound file per sentence, <code>voice_recordings/</code>) and the Gemma client</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">puts a test sentence's recording into a quiet clip, sends text or speech to Gemma</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Python, the main process (<code>so101_smolvla_sam3.voice</code>, <code>.venv</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run</td></tr>
-<tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Choosing the cube</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">a program, <code>cube_commands.py</code></td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">picks the cube the command names; refuses a command that names no single cube</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">Python, the main process</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run</td></tr>
-<tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Outlines</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">SAM 3 (<code>sam3-tracker-rocm</code>, 504 px, compiled with MIGraphX; mask decoder and memory encoder in PyTorch)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">finds every cube in both camera pictures</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">iGPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">ONNX Runtime MIGraphX EP and torch (ROCm), the SAM 3 worker (<code>.venv-sam3</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9; a quarter of one processor</td></tr>
-<tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Picture editing</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">a program, <code>picture_editor.py</code></td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">hides the cubes that were not named, in both camera pictures</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">NumPy, the main process</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, with the run</td></tr>
-<tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Motion</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">SmolVLA, <code>Harrysunshine/so101-smolvla-sim-real-10task</code></td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">moves the arm: 50 joint targets per plan from the edited pictures</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">iGPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">torch (ROCm) through LeRobot, the main process (<code>.venv</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, torch capped to 4 threads: 0.6 of a processor instead of 12 spinning</td></tr>
-<tr><td rowspan="2" valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Digital twin</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">SAPIEN with PhysX</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">simulates the arm, the cubes and the bin; renders both cameras; judges a placed cube</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU (SAPIEN's GPU path needs CUDA)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">the SAPIEN worker (<code>.venv-sapien</code>), framed pipe protocol</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9, capped to 4 threads: 0.3 of a processor instead of 3.6</td></tr>
-<tr><td style="border: 1px solid rgba(128, 128, 128, 0.4)">MuJoCo (the default one-cube twin)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">simulates the arm and the table scene</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU (rendering through EGL: <code>MUJOCO_GL=egl</code> in <code>sim.py</code> and the scripts)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">MuJoCo, the main process</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9 when it is the twin of a run</td></tr>
-<tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Videos</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">x264, preset ultrafast</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">writes the video clips of a layout and of the whole run</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)"><code>ffmpeg</code>, a child of the main process, at the end of a layout</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">0 to 9; about four processors for a few seconds, while the twin is idle</td></tr>
-<tr><td valign="middle" style="background-color: rgba(128, 128, 128, 0.2); vertical-align: middle; border: 1px solid rgba(128, 128, 128, 0.4)">Utilization table</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">the sampler and a Qt Quick scene</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">shows utilization and power of CPU, iGPU and NPU, twice a second</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">CPU (drawn by the iGPU, 0.02 % of it)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">PySide6, its own process (<code>utilization_window.py</code>)</td><td style="border: 1px solid rgba(128, 128, 128, 0.4)">10 to 31, outside the run, with the desktop</td></tr>
-</tbody>
-</table>
+| Task | Model or algorithm | Runs on | Runtime and process |
+|---|---|---|---|
+| Voice: capture & VAD | Silero VAD (ONNX Runtime) + audio buffer | CPU 0–9 (< 1 core) | Main process, mic thread (`voice.microphone`) |
+| Voice: command | Gemma 4 E4B (with audio encoder) | NPU (CPU 0–9, ≤ 2 threads) | Child process: FastFlowLM `flm serve` |
+| Voice: test client | Recorded voice (`voice_recordings/`) + client | CPU 0–9 | Main process (`voice`, `.venv`) |
+| Choosing the cube | `cube_commands.py` | CPU 0–9 | Main process |
+| Outlines | SAM 3 (`sam3-tracker-rocm`, 504 px) | iGPU (CPU 0–9, 0.25 core) | SAM 3 worker (`.venv-sam3`, MIGraphX + torch) |
+| Picture editing | `picture_editor.py` | CPU 0–9 | Main process (NumPy) |
+| Motion | SmolVLA (`so101-smolvla-sim-real-10task`) | iGPU (CPU 0–9, 4 threads) | Main process (`.venv`, ROCm torch + LeRobot) |
+| Digital twin (3-cube) | SAPIEN with PhysX | CPU 0–9 (4 threads) | SAPIEN worker (`.venv-sapien`, pipe) |
+| Digital twin (1-cube) | MuJoCo | CPU 0–9 | Main process (EGL rendering) |
+| Videos | x264 (`ultrafast`) | CPU 0–9 (~4 cores briefly) | Child process: `ffmpeg` (end of layout) |
+| Utilization table | Sampler + Qt Quick scene | CPU 10–31 (iGPU draws) | Own process (`utilization_window.py`, PySide6) |
+
+**Placement details:**
+
+- **Microphone and VAD** (`so101_smolvla_sam3.voice.microphone`): hears the room and decides which sound is speech. 20 ms frames, Silero's network (convolution layers and an LSTM, on ONNX Runtime) gates each frame; nothing waits for the speaker to stop: whenever Gemma is free it gets the newest 3 s of sound, cut at the speaker's last short pause, with quiet background talk silenced (the demo and the voice tests).
+- **Gemma 4 E4B** (`flm serve gemma4e-flash:e4b`, Q4_1, XDNA 2 through the `amdxdna` driver and XRT): understands user intent and produces robot commands. Runs as a child of the main process on a port of `configs/voice.toml` (8082 for the demo, 8083 for the batch runner and the tests). The answer is read as it is written, and the call (command, object, place) comes first in it: the pick starts when the call is complete, the words Gemma heard follow; `"none"` has no words after it. Seconds over 37 sentences, median ([the ledger](TESTING_LEDGER.md#t-2026-12-14-recorded-voice)): to the call 0.79 typed, 1.38 spoken; to the end of the answer 1.49 and 2.16. Heard through the listening session, on a track of twelve recorded sentences, a command's call came 1.23 to 1.79 s after its last word in a quiet room (median 1.38 s) and 1.49 to 2.94 s beside a second voice that does not stop talking (median 1.85 s); all ten commands arrived and no false one, one run each. A request and its answer share 1,024 tokens: the instructions take 870, 4.5 s of sound 130, and the longest answer of the tests 21. The NPU decodes at 13 to 14 tokens per second; the answer is a line of plain words whose call is three to seven tokens.
+- **Test voice and client**: puts a test sentence's recording into a quiet clip and sends text or speech to Gemma.
+- **Choosing the cube** (`cube_commands.py`): picks the cube the command names; refuses a command that names no single cube.
+- **Outlines** (SAM 3, `sam3-tracker-rocm`, 504 px, compiled with MIGraphX; mask decoder and memory encoder in PyTorch; ONNX Runtime MIGraphX EP and torch ROCm): finds every cube in both camera pictures.
+- **Picture editing** (`picture_editor.py`): hides the cubes that were not named, in both camera pictures.
+- **Motion** (SmolVLA `Harrysunshine/so101-smolvla-sim-real-10task`): moves the arm (50 joint targets per plan from the edited pictures). With torch capped to 4 threads: 0.6 of a processor instead of 12 spinning.
+- **Digital twin**: SAPIEN with PhysX simulates the arm, cubes and bin, renders both cameras, and judges a placed cube (runs on CPU because SAPIEN's GPU path needs CUDA; framed pipe protocol; capped to 4 threads: 0.3 of a processor instead of 3.6). MuJoCo (the default one-cube twin) simulates the arm and table scene on CPU with rendering through EGL (`MUJOCO_GL=egl` in `sim.py` and the scripts).
+- **Videos**: `ffmpeg` writes the video clips of a layout and of the whole run while the twin is idle.
+- **Utilization table**: shows utilization and power of CPU, iGPU and NPU twice a second (drawn by the iGPU, 0.02 % of it).
 
 Why five cores are enough: the run's useful work is 1.7 processors' worth,
 plus four for a few seconds of video encoding per layout. The rest of what
-the default configuration consumes is worker threads spinning: torch opens 32
+the uncapped configuration consumed was worker threads spinning: torch opened 32
 OpenMP threads in the main process and PhysX 16 in the SAPIEN worker, and the
-spinning threads of each process fight over the processors. Pinned to five
+spinning threads of each process fought over the processors. Pinned to five
 cores without the cap, the layout took 202 s instead of 142 s; with the cap,
-130 s. The other eleven cores, the whole second L3 complex among them, stay
-free for the desktop, your own Gemma server and anything else. One layout
-cannot claim the 12 s gain, which is within the spread between layouts; the
-drop in processor load is certain. To apply it: `taskset -c 0-9` and
-`OMP_NUM_THREADS=4` in `scripts/run_sapien_rollout.sh`, then a ten-layout run.
+130 s. The launchers now apply the 4-thread cap (`OMP_NUM_THREADS=4`, etc.);
+to also pin cores, wrap `scripts/run_sapien_rollout.sh` with `taskset -c 0-9`.
 
 ## Configuration
 
@@ -938,7 +736,7 @@ Python on the machine):
 
 ```python
 from so101_smolvla_sam3.utilization_meters import open_meters, close_meters
-open_meters()    # starts the window program if none runs; returns its facts
+open_meters()    # starts the window program if none runs (closes when this process ends); returns its facts
 close_meters()   # ends it, from any process
 ```
 

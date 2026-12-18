@@ -262,15 +262,19 @@ def _first_frame(page: DemoPage) -> str:
     )
 
 
-# The controls in the editor's own colours (the variables a VS Code or Cursor page defines), with
-# values for a page that defines none, such as JupyterLab's.
+# The controls in the page's own theme colours: JupyterLab's variables first, then VS Code / Cursor's,
+# and a high-contrast light fallback when neither is defined.
 _BOX = (
-    "background:var(--vscode-input-background,#2b2b2b);color:var(--vscode-input-foreground,#e6e6e6);"
-    "border:1px solid var(--vscode-input-border,#666);border-radius:4px;padding:4px 8px;font:inherit"
+    "background:var(--jp-input-background,var(--jp-layout-color0,var(--vscode-input-background,#ffffff)));"
+    "color:var(--jp-ui-font-color1,var(--vscode-input-foreground,#111111));"
+    "border:1px solid var(--jp-border-color1,var(--vscode-input-border,#666));"
+    "border-radius:4px;padding:4px 8px;font:inherit"
 )
 _BUTTON = (
-    "background:var(--vscode-button-secondaryBackground,#3a3d41);color:var(--vscode-button-secondaryForeground,#e6e6e6);"
-    "border:1px solid var(--vscode-input-border,#666);border-radius:4px;padding:4px 12px;font:inherit;cursor:pointer"
+    "background:var(--jp-layout-color2,var(--vscode-button-secondaryBackground,#f0f0f0));"
+    "color:var(--jp-ui-font-color1,var(--vscode-button-secondaryForeground,#111111));"
+    "border:1px solid var(--jp-border-color1,var(--vscode-input-border,#666));"
+    "border-radius:4px;padding:4px 12px;font:inherit;cursor:pointer"
 )
 
 # The commands the view prints under its controls as examples, one per cube: three of the automated

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import select
 import subprocess
 import sys
 import time
@@ -89,6 +90,45 @@ def test_close_meters_from_another_process_ends_the_window():
     assert ran.returncode == 0 and ran.stdout.strip() == "True", ran.stderr
     assert running_facts() is None and _lock_is_free()
     assert subprocess.run(["xwininfo", "-id", str(facts["window"])], capture_output=True).returncode != 0
+
+
+@pytest.mark.parametrize("how", ["exit", "terminate", "kill"])
+def test_the_table_ends_when_the_process_that_opened_it_ends_however_it_ends(how):
+    # The owner waits on its standard input: "exit" writes a line and it returns from its program, "terminate"
+    # and "kill" send it SIGTERM and SIGKILL. Each end is an event; the wait is on the table's process descriptor.
+    owner = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.readline()"],
+        stdin=subprocess.PIPE,
+    )
+    try:
+        facts = open_meters(owner=owner.pid)
+        table = os.pidfd_open(facts["pid"])
+        try:
+            if how == "exit":
+                owner.stdin.write(b"\n")
+                owner.stdin.close()
+            elif how == "terminate":
+                owner.terminate()
+            else:
+                owner.kill()
+            owner.wait()
+            ready, _, _ = select.select([table], [], [], 30)
+            assert ready, f"the table did not end after its owner ended by {how}"
+        finally:
+            os.close(table)
+    finally:
+        if owner.poll() is None:
+            owner.kill()
+            owner.wait()
+    assert running_facts() is None and _lock_is_free()
+
+
+def test_a_table_whose_owner_has_already_ended_is_not_shown():
+    owner = subprocess.Popen([sys.executable, "-c", "pass"])
+    assert owner.wait() == 0
+    with pytest.raises(RuntimeError, match="has already ended"):
+        open_meters(owner=owner.pid)
+    assert running_facts() is None and _lock_is_free()
 
 
 def test_without_a_display_open_meters_raises_and_leaves_nothing_behind(monkeypatch):

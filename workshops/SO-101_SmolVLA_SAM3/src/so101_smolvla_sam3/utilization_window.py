@@ -16,6 +16,10 @@ see-through. It draws on the display the process inherits
   renderer=... host=... log=... lock=...``; open_meters() reads it.
 - SIGTERM and SIGINT are events of the event loop (a wake-up socket), as is a click on the "×";
   both end the program with status 0.
+- ``--owner PID``: the process that opened the table (the notebook's kernel, through open_meters()). The
+  program holds a process descriptor on it, which becomes readable when that process ends however it ends
+  (exit, error, interrupt, terminate, kill); the event loop then ends the program with status 0. Without
+  it the table stays open until it is closed (a table opened from a shell).
 - ``--report-after N``: after N readings, print ``report {...}`` with the table's name, the caption
   (the processor's name), the texts of the six cells and each row's bar read back from the scene, then
   end. The tests' way to see what the scene shows.
@@ -119,6 +123,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--place", help="X,Y of the window's top left corner (default: the primary screen's top right)")
     parser.add_argument("--renderer", choices=("auto", "gpu", "software"), default="auto")
     parser.add_argument("--report-after", type=int, metavar="N", help="print the scene's texts after N readings and end")
+    parser.add_argument("--owner", type=int, metavar="PID", help="end the table when this process ends (the one that opened it)")
     args = parser.parse_args(argv)
 
     display = os.environ.get("DISPLAY", "")
@@ -131,6 +136,14 @@ def main(argv: list[str] | None = None) -> None:
         os.environ["QT_QUICK_BACKEND"] = "software"
     else:
         os.environ.pop("QT_QUICK_BACKEND", None)
+
+    # Held from before the lock: a process that has already ended cannot own a table that is shown.
+    owner_fd = None
+    if args.owner is not None:
+        try:
+            owner_fd = os.pidfd_open(args.owner)
+        except ProcessLookupError:
+            sys.exit(f"the process that opened the table (pid {args.owner}) has already ended")
 
     lock_path = runtime_dir() / LOCK_NAME
     log_path = runtime_dir() / LOG_NAME
@@ -222,6 +235,16 @@ def main(argv: list[str] | None = None) -> None:
     notifier = QSocketNotifier(wake_read.fileno(), QSocketNotifier.Type.Read)
     notifier.activated.connect(signalled)
 
+    owner_notifier = None
+    if owner_fd is not None:
+        # Readable when the owner ends, however it ends: the event loop, not a timer, sees it.
+        def owner_ended() -> None:
+            logging.info("ending: the process that opened the table (pid %d) has ended", args.owner)
+            app.quit()
+
+        owner_notifier = QSocketNotifier(owner_fd, QSocketNotifier.Type.Read)
+        owner_notifier.activated.connect(owner_ended)
+
     window.frameSwapped.connect(shown)
     timer = QTimer()
     timer.setInterval(INTERVAL_MS)  # the measurement interval of the table
@@ -231,6 +254,8 @@ def main(argv: list[str] | None = None) -> None:
     code = app.exec()
     logging.info("ended with status %d", code)
     lock.release()
+    if owner_fd is not None:
+        os.close(owner_fd)
     sys.exit(code)
 
 

@@ -2,6 +2,7 @@
 
     from so101_smolvla_sam3.utilization_meters import open_meters, close_meters
     facts = open_meters()     # starts the window program if none runs; returns the facts of its "shown" line
+                              # it ends with this process (the owner), or with close_meters()
     close_meters()            # ends it, from any process
 
 A program that goes on without the table, as the demo notebook does, calls ``open_meters_if_display()``:
@@ -111,8 +112,18 @@ _DETACHED_STARTER = (
 )
 
 
-def open_meters(place: tuple[int, int] | None = None, launcher: Path = LAUNCHER) -> dict:
+def open_meters(
+    place: tuple[int, int] | None = None,
+    launcher: Path = LAUNCHER,
+    *,
+    owner: int | None = None,
+    stays_open: bool = False,
+) -> dict:
     """Start the table if it is not running and return its facts (pid, display, window, renderer, host, log, lock).
+
+    The table ends when its owner process ends, however it ends: the owner is ``owner``, or else the calling
+    process (a notebook kernel). ``stays_open=True`` gives it no owner: it stays until ``close_meters()``
+    (the table opened from a shell). A table that is running already is returned as it is.
 
     Blocks until the program prints its "shown" line. A program that ends first raises RuntimeError with
     its output (for example the no-display error). Starts the window via a short-lived intermediate process
@@ -125,6 +136,8 @@ def open_meters(place: tuple[int, int] | None = None, launcher: Path = LAUNCHER)
     command = [str(launcher)]
     if place is not None:
         command += ["--place", f"{place[0]},{place[1]}"]
+    if not stays_open:
+        command += ["--owner", str(os.getpid() if owner is None else owner)]
     starter = subprocess.Popen(
         [sys.executable, "-c", _DETACHED_STARTER, *command],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -191,7 +204,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("action", choices=("open", "close", "status"))
     args = parser.parse_args(argv)
     if args.action == "open":
-        print(json.dumps(open_meters()))
+        # From a shell the table has no owner: this command exits at once, the table must not.
+        print(json.dumps(open_meters(stays_open=True)))
     elif args.action == "close":
         print("closed" if close_meters() else "nothing was running")
     else:

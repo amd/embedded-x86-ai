@@ -819,12 +819,26 @@ Compared from their model cards only and not run here:
   was in progress when this was written; its result goes into the table
   under [Finding 8](#r-finding-8) when it is in.
 
+  Amendment, 2026-12-18: the sentence above is out of date. The 10-layout
+  run with the fast SAM 3 finished on 2026-11-22 (ledger entry "Addition,
+  after 17:39:54", [`TESTING_LEDGER.md`](TESTING_LEDGER.md#t-2026-11-22-fast-sam3-run)).
+  Its result, 9 of 10 layouts and 29 of 30 commands, is already in the table
+  under [Finding 8](#r-finding-8). The run folder is
+  `vla_testing/random-three-cubes-sapien-others-painted-sam3-fast-20261122-171213`.
+
   Amendment, 2026-11-22 after 17:23: on the user's word the reference
   now is the workshop's SAM 3 (`--outlines sam3`); the plain PyTorch
   route is removed from the code. The user holds separate evidence that
   the plain PyTorch SAM 3 can also be made significantly faster, should
   it ever be needed again; that evidence is not part of this repository
   and was not read for this file.
+
+- Added 2026-12-18: five groups of run folders in `vla_testing/` are named in
+  no ledger or research document: a replay of training episode 33 (19 Nov),
+  the Gemma call-list trials (1 Dec), and the gap-step runs (3 Dec). Their
+  headline numbers, and what was not read, are in
+  [`UNDOCUMENTED_RUNS.md`](UNDOCUMENTED_RUNS.md). The figures there are not
+  yet checked against the ledgers.
 
 <a id="r-not-verified-not-measured"></a>
 ## Not verified, not measured

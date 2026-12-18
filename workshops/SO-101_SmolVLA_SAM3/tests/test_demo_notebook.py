@@ -22,7 +22,8 @@ live cell's text box or the microphone only. Until 2026-12-01 a section "2. Comp
 the start and the live cell; its table repeated the README's, and the sections after it moved up by one.) Skipped while Gemma, the SAM 3 environment or the SAPIEN twin is
 not set up; anything else that goes wrong fails. Needs a display for the utilization window, a microphone and
 nothing answering on the Gemma port. Jupyter's data and settings go to a temporary directory, as in the
-launcher's tests. The utilization window outlives the kernel on purpose and is not part of this test's end.
+launcher's tests. The utilization window is shown by the start cell and ends with the kernel: after the kernel's end
+this test checks that no window of the demo is left on the display.
 
 That test runs the notebook on the machine itself: on a display, without a browser, and it reads the picture
 from inside the kernel. On 2026-12-16 the notebook failed twice for a person at another computer, while that
@@ -81,7 +82,7 @@ from so101_smolvla_sam3.cube_commands import TEMPLATES
 from so101_smolvla_sam3.demo_view import EXAMPLE_COMMANDS, MICROPHONE_ON
 from so101_smolvla_sam3.models import load_models
 from so101_smolvla_sam3.sapien_config import SAPIEN_PYTHON, SAPIEN_SOURCE
-from so101_smolvla_sam3.utilization_meters import close_meters
+from so101_smolvla_sam3.utilization_meters import close_meters, running_facts
 from so101_smolvla_sam3.voice.commands import voice_ready
 from so101_smolvla_sam3.voice.speech import SyntheticVoice
 from spoken_track import Speaker, monologue
@@ -244,10 +245,13 @@ def test_run_all_leaves_the_demo_running_a_second_run_ends_the_first_demo_and_th
             # Nothing in the notebook stopped the demo: the kernel's end (nbconvert shuts it down after the last
             # cell) is what ends Gemma's server, the SAM 3 worker and the simulator's worker.
             _every_part_ends(parts["parts"])
-        # The utilization window outlives its kernel on purpose. This test opened it on the display, so the
-        # test closes it (a person closes it with its own button).
-        window_was_open = close_meters()
-    assert window_was_open is True, "the notebook's start did not leave a utilization window"
+        # The utilization window ends with its kernel (the start cell's output shows it was opened, asserted
+        # below). Its end is an event: the window's process descriptor, bounded like the other parts' ends.
+        window = running_facts()
+        window_left_open = window is not None and "pid" in window and not ended_within(int(window["pid"]), PROCESS_S)
+        if window_left_open:
+            close_meters()  # the test leaves no window on the display, whatever it found
+    assert not window_left_open, "the utilization window outlived the notebook's kernel"
     assert not _gemma_answers(), "the notebook left its Gemma server running"
 
     start_cell = _code_after(cells, "## 1.")

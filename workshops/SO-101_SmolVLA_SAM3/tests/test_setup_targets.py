@@ -12,12 +12,25 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+import pytest
 
 from so101_smolvla_sam3 import setup_status
 from test_notebooks_launcher import LAUNCHER, NOTEBOOKS, WORKSHOP
 
 SCRIPTS = WORKSHOP / "scripts"
+
+
+@pytest.fixture
+def tmp_path():
+    """Every test's folder lies under the workshop's .pytest_cache: these tests run stand-in scripts from
+    their folder, and /tmp is mounted noexec on some machines (this one)."""
+    cache = WORKSHOP / ".pytest_cache"
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as folder:
+        yield Path(folder)
 
 
 def _make_n(target: str) -> str:

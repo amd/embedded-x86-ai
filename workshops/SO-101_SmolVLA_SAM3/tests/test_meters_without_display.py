@@ -14,6 +14,7 @@ import contextlib
 import io
 import json
 import stat
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -37,8 +38,18 @@ def no_display(monkeypatch, tmp_path):
     return tmp_path
 
 
-def _launcher(tmp_path: Path, script: str) -> Path:
-    path = tmp_path / "launcher.sh"
+@pytest.fixture
+def launchers():
+    """A folder where a stand-in launcher can run. /tmp is mounted noexec on some machines (this one), so
+    the folder lies under the workshop's .pytest_cache, as in test_process_lifetime.py."""
+    cache = Path(__file__).resolve().parents[1] / ".pytest_cache"
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as folder:
+        yield Path(folder)
+
+
+def _launcher(folder: Path, script: str) -> Path:
+    path = folder / "launcher.sh"
     path.write_text("#!/usr/bin/env bash\n" + script, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return path
@@ -51,14 +62,14 @@ def test_without_a_display_the_real_window_program_says_so_and_the_demo_gets_non
     assert running_facts(no_display / LOCK_NAME) is None  # nothing was left running
 
 
-def test_a_window_program_that_ends_for_another_reason_still_raises(no_display):
-    broken = _launcher(no_display, "echo 'could not connect to display :7'; exit 1\n")
+def test_a_window_program_that_ends_for_another_reason_still_raises(no_display, launchers):
+    broken = _launcher(launchers, "echo 'could not connect to display :7'; exit 1\n")
     with pytest.raises(RuntimeError, match="could not connect to display :7"):
         open_meters_if_display(launcher=broken)
 
 
-def test_a_window_program_that_is_shown_gives_its_facts(no_display):
-    shown = _launcher(no_display, "echo 'shown pid=11 display=:7 window=5 renderer=gpu host=here log=l lock=k'\n")
+def test_a_window_program_that_is_shown_gives_its_facts(no_display, launchers):
+    shown = _launcher(launchers, "echo 'shown pid=11 display=:7 window=5 renderer=gpu host=here log=l lock=k'\n")
     facts = open_meters_if_display(launcher=shown)
     assert facts == {"pid": 11, "display": ":7", "window": 5, "renderer": "gpu", "host": "here", "log": "l", "lock": "k"}
 

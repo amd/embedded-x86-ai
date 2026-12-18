@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "so101-smolvla-sam3"
+version = "0.1.0"
+description = "MuJoCo SO-101 digital twin driven by a fine-tuned SmolVLA policy"
+requires-python = ">=3.10"
+license = { text = "BSD-3-Clause" }
+dependencies = [
+  "mujoco>=3.1.3",
+  "numpy",
+  "PyYAML",
+  # The utilization and power table (so101_smolvla_sam3.utilization_window): Qt 6 through the official
+  # Python binding; the sampler and open_meters() stay standard library.
+  "PySide6-Essentials>=6.12",
+  # The Gemma 4 voice path (so101_smolvla_sam3.voice): the server's HTTP client, the synthetic
+  # voice's resampling, the microphone, Silero voice activity detection on the CPU and its model
+  # (shipped by its official package), the Gemma files from the Hugging Face cache.
+  "requests",
+  "scipy",
+  "sounddevice",
+  "onnxruntime",
+  "silero-vad==6.2.3",
+  "huggingface_hub",
+]
+
+[project.optional-dependencies]
+# pytest-timeout gives every test one limit (tool.pytest.ini_options, below).
+test = ["pytest", "pytest-timeout>=2.4"]
+# The notebooks' kernel and JupyterLab (notebooks/run_notebooks.sh) and the notebook tests. The
+# demo notebook's live picture and controls need no package: so101_smolvla_sam3.demo_page serves them.
+# ipywidgets is for tqdm, the progress bars of the Hugging Face libraries: in a kernel without it tqdm writes
+# "TqdmWarning: IProgress not found" to standard error, which a notebook shows as if something had gone wrong
+# (a fresh .venv on 2026-12-15; tests/test_demo_notebook.py asks for a start without standard error).
+notebooks = ["ipykernel", "ipywidgets", "jupyterlab", "nbconvert"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+so101_smolvla_sam3 = ["*.qml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+# One limit for every test, its fixtures included (pytest-timeout). A wait that no test bounds fails its
+# test here, at the line where the test stands, and the run goes on to the next test; on
+# 2026-12-16 such a wait kept a run going until it was killed (tests/limits.py says how a test bounds
+# its own waits, which is where a missing event is to fail). 1200 s is above the 900 s that
+# tests/test_demo_notebook.py gives one cell with the real models, and was above the run of the whole
+# suite when it was set (923 s for 524 scenarios, 2026-12-16). The whole suite of 2026-12-17, 605
+# scenarios in 1377 s, ran with this limit and no test reached it.
+# "signal" interrupts the test where it stands; the other method, "thread", ends the whole run.
+# required_plugins: without the plugin pytest refuses to run, where it would run without a limit.
+timeout = 1200
+timeout_method = "signal"
+required_plugins = ["pytest-timeout"]

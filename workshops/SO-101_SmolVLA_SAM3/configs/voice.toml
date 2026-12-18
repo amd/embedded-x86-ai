@@ -1,0 +1,67 @@
+# The voice path around the model: the Gemma server's address, one request, the
+# microphone session and the synthetic voice. Read by so101_smolvla_sam3.voice.settings.
+#
+# Which Gemma model runs, and on which processor, is not here: that is the
+# [command] section of configs/models.toml. Everything in this file applies to
+# both of its backends.
+
+[server]
+host = "127.0.0.1"
+port = 8082         # the notebook's and the default
+runner_port = 8083  # where the three-cube runner and the tests start their own server,
+                    # so a server the user runs on the default port is left alone
+
+[request]  # one chat completion
+temperature = 0.0
+max_tokens = 48  # the command's words (six tokens at most) plus the short "heard" phrase
+timeout_s = 30
+# The longest sound one request carries, in seconds: the quiet clip a sentence of the synthetic
+# voice is put into, the notebook's one-sentence recording, and a pick command that goes on
+# after a pause, which is asked about with the earlier window in front. It was 6 s. On the NPU
+# a request and its answer share 1,024 tokens, counted by FastFlowLM on 2026-12-14: the
+# instructions 842, a 6 s clip 167, which left the answer 15 and cut two of three answers off
+# at the limit.
+longest_sound_s = 4.5
+
+[listening]
+sample_rate = 16000
+# mic_device is left out: the system's default microphone. A device index or name
+# here selects another.
+# A frame quieter than this is not speech, whatever the detector says. Levels are of the sound
+# with the microphone's constant offset taken out. Measured on this machine's built-in
+# microphone, 2026-11-23: a person's speech frames -56 to -28 dBFS (median -43), the room
+# -61 to -48. Speech and room overlap, so the level cannot tell them apart here: at -60 this
+# does not hold speech back and the detector decides. (It was -35 and never closed: the
+# offset alone read -30.)
+min_dbfs = -60
+vad_threshold = 0.5  # Silero's probability from which a frame counts as speech
+# A window goes to Gemma with its loud samples at this share of full scale, the synthetic
+# test voice's level, raised by most_gain at most: Gemma hears quiet sound worse.
+sent_peak = 0.5
+most_gain = 20
+# Listening without an end-of-speech event (so101_smolvla_sam3.voice.continuous), the way of
+# ~/GitHub/voice_intent, taken over 2026-11-27; the values and their measurements are that
+# project's (its README and RESEARCH_LEDGER.md).
+# The newest sound Gemma gets each time it is free. Gemma follows the speech a window begins
+# with, so a shorter window loses fewer commands to other people's talk; a longer one is not
+# slower. A pick command that goes on after a pause is asked about with the window before it
+# in front, up to longest_sound_s of the request section.
+window_s = 3
+min_voice_ms = 100   # less new speech than this (a click, a cough) sends nothing
+# Nothing here waits for a length of talk or of silence: a window that holds no new speech
+# before the speaker's last pause (the silence in front of a sentence that has just begun) is
+# not sent, by the voice detector's word on every frame (listening_and_seeing, 2026-12-13).
+# What is quieter than a window's loud speech by more than this is silenced before the window
+# is sent: talk in the background. 0 turns it off.
+quiet_gate_db = 8
+max_age_s = 10       # an answer for sound older than this is not acted on
+
+[synthetic_voice]
+# The voice is recorded: one sound file per sentence, made with LFM2.5-Audio-1.5B (Liquid AI's
+# speech model) by so101_smolvla_sam3.voice.make_voice. The directory is in the workshop.
+directory = "voice_recordings"
+peak = 0.5
+# A sentence begins this long after the start of its quiet clip. The clip's length is
+# longest_sound_s of the request section; every recorded sentence fits it
+# (tests/test_voice_recordings.py).
+lead_s = 0.5

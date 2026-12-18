@@ -1,0 +1,57 @@
+<mujoco model="so101 pick place">
+  <include file="so101.xml"/>
+
+  <statistic center="0.25 0 0.12" extent="0.6"/>
+
+  <visual>
+    <headlight diffuse="0 0 0" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.85 0.88 0.9 1"/>
+    <global azimuth="180" elevation="-90" offwidth="640" offheight="480"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.78 0.78 0.78" rgb2="0.62 0.62 0.62"
+      width="512" height="3072"/>
+    <texture type="2d" name="table_tex" builtin="flat" rgb1="0.90 0.90 0.90" rgb2="0.90 0.90 0.90"
+      width="512" height="512"/>
+    <material name="table_mat" texture="table_tex" texuniform="true" rgba="0.90 0.90 0.90 1"/>
+    <mesh name="bin_2" file="bin_2_visual.obj"/>
+    <material name="box_mat" rgba="0.078 0.078 0.078 1" specular="0.05"/>
+    <!-- rgba * emission is the published pale blue. The emission keeps the two directional lights from splitting the faces into white and gray. -->
+    <material name="cube_mat" rgba="0.02550 0.03054 0.03417 1" emission="24" specular="0" shininess="0" reflectance="0"/>
+  </asset>
+
+  <worldbody>
+    <!-- Published lights: direction [1, 1, -1] with shadows off, then straight down. -->
+    <light name="key" dir="1 1 -1" directional="true" diffuse="1 1 1" specular="0 0 0" castshadow="false"/>
+    <light name="fill" dir="0 0 -1" directional="true" diffuse="1 1 1" specular="0 0 0" castshadow="false"/>
+
+    <geom name="floor" type="plane" pos="0 0 -0.4" size="0 0 0.05" rgba="0.75 0.75 0.75 1"/>
+
+    <!-- Covers the top camera's view of z=0. The camera pose is unchanged. -->
+    <body name="table" pos="0.36 0.12 -0.02">
+      <geom name="table_top" type="box" size="0.55 0.75 0.02" material="table_mat"/>
+    </body>
+
+    <!-- KIT top optical frame on base_link, plus the published (-0.002, 0.027, 0) shift. -->
+    <camera name="top" mode="fixed" pos="0.0490126 0.121504 0.528474"
+      quat="0.693521 0.137949 -0.137948 -0.693519" fovy="59.17"/>
+
+    <!-- bin_2 tray, 80 x 100 x 30 mm. Body origin is the mesh center; the floor sits on the table. -->
+    <body name="place_box" pos="0.249 0.071 0.015">
+      <geom name="bin_visual" type="mesh" mesh="bin_2" material="box_mat" contype="0" conaffinity="0" group="2"/>
+      <geom name="box_bottom" type="box" size="0.038 0.048 0.00125" pos="0 0 -0.01375" group="3"
+        friction="1.2 0.02 0.001"/>
+      <geom name="box_xp" type="box" size="0.001 0.05 0.015" pos="0.039 0 0" group="3"/>
+      <geom name="box_xn" type="box" size="0.001 0.05 0.015" pos="-0.039 0 0" group="3"/>
+      <geom name="box_yp" type="box" size="0.038 0.001 0.015" pos="0 0.049 0" group="3"/>
+      <geom name="box_yn" type="box" size="0.038 0.001 0.015" pos="0 -0.049 0" group="3"/>
+    </body>
+
+    <body name="cube" pos="0.302 -0.037 0.02">
+      <freejoint name="cube_joint"/>
+      <geom name="cube_geom" type="box" size="0.02 0.02 0.02" mass="0.04" material="cube_mat"
+        friction="1.4 0.02 0.002" condim="4" solref="0.01 1"/>
+    </body>
+  </worldbody>
+</mujoco>

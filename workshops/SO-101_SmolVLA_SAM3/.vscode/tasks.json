@@ -1,0 +1,25 @@
+{
+  // Opening this folder runs `make open-check`: it registers the notebooks' kernel when the environment
+  // exists and says what is missing. It never starts the long setup; `make setup` does that.
+  // VS Code asks once whether to allow automatic tasks in this folder.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "SO-101 setup check",
+      "type": "shell",
+      "command": "make open-check",
+      "options": { "cwd": "${workspaceFolder}" },
+      "runOptions": { "runOn": "folderOpen" },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true, "focus": false },
+      "problemMatcher": []
+    },
+    {
+      "label": "SO-101 setup",
+      "type": "shell",
+      "command": "make setup",
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated", "focus": true },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -10,9 +10,11 @@ full. For those, this draft uses the header fields and the `summary` blocks.
 Per-test rows were not read. Each number below comes from a file read for
 this draft.
 
-Git: this file sits next to the ledgers, so git tracks it. The run folders
-it describes are in `vla_testing/`, which `workshops/SO-101_SmolVLA_SAM3/.gitignore`
-(line 10) ignores, so they are not in git.
+Git: this file sits next to the ledgers, so git tracks it. None of the run
+folders it describes is tracked by git (checked with `git ls-files`). The
+folder `vla_testing/` is ignored by `workshops/SO-101_SmolVLA_SAM3/.gitignore`
+(line 10), so new files there stay out of git. Some files already in
+`vla_testing/` are tracked (197 at commit `bb3cdee`).
 
 ## 1. Stacking replay of training episode 33 (2026-11-19)
 

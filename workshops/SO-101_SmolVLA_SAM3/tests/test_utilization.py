@@ -55,21 +55,41 @@ class BusyProcessors:
         self.processes, self._stops = [], []
         # Fresh interpreters: a fork of the test process, which has torch's threads, is unsafe.
         context = multiprocessing.get_context("spawn")
-        for _ in range(count):
-            report_end, report = context.Pipe(duplex=False)
-            stop, stop_end = context.Pipe(duplex=False)
-            process = context.Process(target=_spin, args=(report, stop), daemon=True)
-            process.start()
-            report.close()
-            assert report_end.recv() == "running"
-            self.processes.append(process)
-            self._stops.append(stop_end)
+        try:
+            for _ in range(count):
+                report_end, report = context.Pipe(duplex=False)
+                stop, stop_end = context.Pipe(duplex=False)
+                process = context.Process(target=_spin, args=(report, stop), daemon=True)
+                process.start()
+                report.close()
+                stop.close()
+                self.processes.append(process)
+                self._stops.append(stop_end)
+                try:
+                    assert report_end.recv() == "running"
+                finally:
+                    report_end.close()
+        except BaseException:
+            self.stop()
+            raise
 
     def stop(self) -> None:
         for stop in self._stops:
-            stop.send("stop")
+            try:
+                stop.send("stop")
+            except OSError:
+                pass
+            finally:
+                stop.close()
+        self._stops.clear()
         for process in self.processes:
             process.join(timeout=10)
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)
+            if process.is_alive():
+                process.kill()
+                process.join()
             assert process.exitcode == 0
 
 

@@ -585,6 +585,8 @@ class Listener:
         command that waited for the rest of its sentence in vain is reported by ``on_call`` alone.)
         ``on_level`` gets the frame level in 0..1 and whether the frame counted as speech;
         ``on_busy`` whether a request is under way."""
+        if any(thread.is_alive() for thread in self._threads):
+            raise RuntimeError("listener is already running")
         requester = threading.Thread(
             target=self._request, args=(on_command, on_busy, on_call), daemon=True, name="gemma-audio",
         )

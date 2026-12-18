@@ -131,6 +131,7 @@ def test_a_drag_moves_the_window_and_a_click_on_x_ends_the_program_with_status_0
     finally:
         if process.poll() is None:
             process.kill()
+            process.wait()
     assert running_facts() is None
 
 

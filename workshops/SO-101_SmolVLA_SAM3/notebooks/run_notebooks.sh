@@ -83,7 +83,13 @@ spec = {
     "argv": [python, "-m", "ipykernel_launcher", "-f", "{connection_file}"],
     "display_name": display,
     "language": "python",
-    "env": {"PYTHONPATH": source},
+    "env": {
+        "PYTHONPATH": source,
+        "OMP_NUM_THREADS": "4",
+        "OPENBLAS_NUM_THREADS": "4",
+        "MKL_NUM_THREADS": "4",
+        "NUMEXPR_NUM_THREADS": "4",
+    },
     "metadata": {"debugger": True},
 }
 with open(path, "w", encoding="utf-8") as fh:
@@ -117,6 +123,10 @@ echo "Starting JupyterLab in $HERE (kernel: $KERNEL_DISPLAY)"
 # picture and controls through it. The extension is found on the workshop's
 # package path.
 export PYTHONPATH="$WORKSHOP/src${PYTHONPATH:+:$PYTHONPATH}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-4}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"
+export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-4}"
 exec "$VENV/bin/jupyter" lab --ServerApp.root_dir="$HERE" --port "$PORT" \
   --MultiKernelManager.default_kernel_name="$KERNEL_NAME" \
   --LabApp.workspaces_dir="$WORKSPACES" \

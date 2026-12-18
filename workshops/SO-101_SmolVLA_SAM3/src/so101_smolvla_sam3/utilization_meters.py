@@ -22,6 +22,7 @@ import os
 import select
 import signal
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -97,11 +98,26 @@ def _parse_shown(line: str) -> dict:
     return facts
 
 
+_DETACHED_STARTER = (
+    "import subprocess, sys\n"
+    "p = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, "
+    "stderr=subprocess.STDOUT, text=True, start_new_session=True)\n"
+    "for line in p.stdout:\n"
+    "    sys.stdout.write(line)\n"
+    "    sys.stdout.flush()\n"
+    "    if line.startswith('shown '):\n"
+    "        sys.exit(0)\n"
+    "sys.exit(p.wait())\n"
+)
+
+
 def open_meters(place: tuple[int, int] | None = None, launcher: Path = LAUNCHER) -> dict:
     """Start the table if it is not running and return its facts (pid, display, window, renderer, host, log, lock).
 
     Blocks until the program prints its "shown" line. A program that ends first raises RuntimeError with
-    its output (for example the no-display error).
+    its output (for example the no-display error). Starts the window via a short-lived intermediate process
+    that exits once "shown" is printed, so the window is reparented to init and closing it never leaves a
+    zombie in the caller's process.
     """
     facts = running_facts()
     if facts:
@@ -109,15 +125,23 @@ def open_meters(place: tuple[int, int] | None = None, launcher: Path = LAUNCHER)
     command = [str(launcher)]
     if place is not None:
         command += ["--place", f"{place[0]},{place[1]}"]
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                               start_new_session=True)
+    starter = subprocess.Popen(
+        [sys.executable, "-c", _DETACHED_STARTER, *command],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
     lines = []
-    for line in process.stdout:
-        if line.startswith("shown "):
-            process.stdout.close()
-            return _parse_shown(line)
-        lines.append(line)
-    code = process.wait()
+    shown_line = None
+    try:
+        for line in starter.stdout:
+            if line.startswith("shown "):
+                shown_line = line
+                break
+            lines.append(line)
+    finally:
+        starter.stdout.close()
+        code = starter.wait()
+    if shown_line is not None:
+        return _parse_shown(shown_line)
     raise RuntimeError(f"the window program ended with status {code} before it was shown:\n{''.join(lines)}")
 
 

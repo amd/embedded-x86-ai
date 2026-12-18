@@ -147,4 +147,8 @@ def test_launcher_serves_the_notebooks_directory(tmp_path):
     finally:
         limit.cancel()
         server.terminate()
-        server.wait(timeout=30)
+        try:
+            server.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()

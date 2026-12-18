@@ -71,6 +71,8 @@ def end_process(pid: int, term_s: float = TERM_WAIT_S) -> str:
     had ended by itself. Raises ``RuntimeError`` when it is still there ``term_s`` after SIGKILL.
 
     One bounded wait on the process's ``pidfd`` for each signal, not a loop."""
+    if _proc_state(pid) == "Z":
+        return "gone"
     try:
         descriptor = os.pidfd_open(pid)
     except ProcessLookupError:

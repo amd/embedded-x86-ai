@@ -99,5 +99,10 @@ case "$profile" in
   low-power|power-saver) export SAM3_EC_POWER_MODE=quiet ;;
 esac
 
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-4}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"
+export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-4}"
+
 cd "$checkout"
 exec "$python" "$@"

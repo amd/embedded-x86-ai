@@ -8,6 +8,7 @@ in this scene so the pictures can be compared.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -54,15 +55,22 @@ def _write(frames: np.ndarray, path: Path) -> None:
         [
             "ffmpeg", "-y", "-loglevel", "error",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", "30", "-i", "-",
-            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path),
+            "-c:v", "libx264", "-preset", "ultrafast", "-threads", os.environ.get("FFMPEG_THREADS", "4"),
+            "-pix_fmt", "yuv420p", str(path),
         ],
         stdin=subprocess.PIPE,
     )
     assert proc.stdin is not None
-    for frame in frames:
-        proc.stdin.write(np.ascontiguousarray(frame).tobytes())
-    proc.stdin.close()
-    if proc.wait() != 0:
+    try:
+        for frame in frames:
+            proc.stdin.write(np.ascontiguousarray(frame).tobytes())
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        status = proc.wait()
+    if status != 0:
         raise RuntimeError(path)
 
 

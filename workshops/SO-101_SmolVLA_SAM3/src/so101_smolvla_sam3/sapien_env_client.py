@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from so101_smolvla_sam3.policy_env import PolicyObservation, PolicyStep
+from so101_smolvla_sam3.process_lifetime import TERM_WAIT_S
 from so101_smolvla_sam3.sapien_config import (
     ACTION_SHAPE,
     PROTOCOL_VERSION,
@@ -64,6 +65,8 @@ class SapienPolicyEnvironment:
         # SSH) makes it write "vulkan: No DRI3 support detected" to standard error at every scene.
         for name in WORKER_WITHOUT:
             env.pop(name, None)
+        for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+            env.setdefault(var, "4")
         source_path = os.pathsep.join((str(ROOT / "src"), str(SAPIEN_SOURCE)))
         existing = env.get("PYTHONPATH")
         env["PYTHONPATH"] = (
@@ -219,7 +222,7 @@ class SapienPolicyEnvironment:
             self._request({"operation": "close"})
             if self._process.stdin is not None:
                 self._process.stdin.close()
-            code = self._process.wait()
+            code = self._process.wait(timeout=TERM_WAIT_S)
             if code != 0:
                 raise RuntimeError(f"SAPIEN worker exited with status {code}")
         except Exception:
@@ -227,9 +230,21 @@ class SapienPolicyEnvironment:
             raise
         finally:
             self._closed = True
+            for stream in (self._process.stdin, self._process.stdout):
+                if stream is not None and not stream.closed:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
 
     def _terminate(self) -> None:
         if self._process.poll() is None:
             self._process.terminate()
-        self._process.wait()
+            try:
+                self._process.wait(timeout=TERM_WAIT_S)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+        else:
+            self._process.wait()
         self._closed = True

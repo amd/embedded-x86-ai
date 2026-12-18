@@ -139,6 +139,7 @@ class GemmaServer:
         self.base = f"http://{self.host}:{self.port}"
         self.log_path = Path(log_dir) / self.runtime.log_name
         self._process: subprocess.Popen | None = None
+        self._relay: threading.Thread | None = None
         self._log = None
 
     def answers(self) -> bool:
@@ -176,6 +177,7 @@ class GemmaServer:
                 "--n-gpu-layers", str(self.options["n_gpu_layers"]),
                 "--ctx-size", str(self.options["context"]),
                 "--parallel", str(self.options["parallel"]),
+                "--threads", os.environ.get("OMP_NUM_THREADS", "4"),
             ]
             if self.options["no_warmup"]:
                 command.append("--no-warmup")
@@ -220,7 +222,8 @@ class GemmaServer:
                     ready.set()
             ready.set()
 
-        threading.Thread(target=relay, daemon=True, name=f"{self.runtime.log_name}-relay").start()
+        self._relay = threading.Thread(target=relay, daemon=True, name=f"{self.runtime.log_name}-relay")
+        self._relay.start()
         try:
             # One bounded wait for the server's own readiness line, not a retry loop.
             timeout_s = float(self.options["ready_timeout_s"])
@@ -250,13 +253,25 @@ class GemmaServer:
 
     def close(self) -> None:
         """End the server process, if this object started one."""
-        if self._process is not None and self._process.poll() is None:
-            self._process.terminate()
-            try:
-                self._process.wait(timeout=TERM_WAIT_S)
-            except subprocess.TimeoutExpired:
-                self._process.kill()
-                self._process.wait()
+        process = self._process
+        if process is not None:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=TERM_WAIT_S)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            else:
+                process.wait()
         self._process = None
+        if self._relay is not None and self._relay.is_alive():
+            self._relay.join(timeout=TERM_WAIT_S)
+        self._relay = None
+        if process is not None and process.stdout is not None and not process.stdout.closed:
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
         if self._log is not None and not self._log.closed:
             self._log.close()

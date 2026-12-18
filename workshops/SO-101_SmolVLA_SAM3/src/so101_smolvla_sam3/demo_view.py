@@ -312,7 +312,6 @@ class DemoView:
         self.fps = fps
         self._next_seed = next_seed or (lambda: self.session.seed + 1)
         self._closing = threading.Event()
-        self._watchdog: threading.Timer | None = None
         # The session's one page: made by its first view, used by every later one.
         if session.page is None:
             session.page = DemoPage()
@@ -431,33 +430,34 @@ class DemoView:
 
     def _render(self) -> None:
         session, changed = self.session, self.session.changed
+        watchdog_at: float | None = None
         while not self._closing.is_set():
-            changed.wait()  # blocks until something changed or the view closes
+            timeout = None if watchdog_at is None else max(0.0, watchdog_at - time.monotonic())
+            woke = changed.wait(timeout=timeout)  # blocks until something changed, silence watchdog fires, or close
             if self._closing.is_set():
                 return
+            if not woke:
+                watchdog_at = None
             # Cleared before the state is read: an event that arrives from here on is either in
             # this draw or starts the next one at once.
             session.urgent.clear()
             changed.clear()
             began = time.monotonic()
-            self._put(jpeg(compose(session.snapshot, session.transcript, session.voice, began)))
+            voice = session.voice
+            self._put(jpeg(compose(session.snapshot, session.transcript, voice, began)))
             self.frames += 1
             self.drawn.set()
-            self._arm_watchdog()
+            # One redraw after the voice meter's silence time, so a stopped microphone shows as such
+            # without spawning a per-frame Timer thread.
+            if voice.available and (began - voice.time) < SILENT_AFTER_S:
+                watchdog_at = voice.time + SILENT_AFTER_S + 0.1
+            else:
+                watchdog_at = None
             rest = 1.0 / self.fps - (time.monotonic() - began)
             if rest > 0:
                 # The frame-rate cap for the camera pictures and the voice meter. A command or
                 # its transcript ends it at once: those are drawn when they happen.
                 session.urgent.wait(rest)
-
-    def _arm_watchdog(self) -> None:
-        """One redraw after the voice meter's silence time, so a stopped microphone shows as such."""
-        if self._watchdog is not None:
-            self._watchdog.cancel()
-        if self.session.voice.available:
-            self._watchdog = threading.Timer(SILENT_AFTER_S + 0.1, self.session.changed.set)
-            self._watchdog.daemon = True
-            self._watchdog.start()
 
     def close(self) -> None:
         """End the render thread; the session, its page and the stack live on. The picture's last
@@ -469,9 +469,8 @@ class DemoView:
             return
         self._closing.set()
         self.page.end_sounds()  # a browser that sends its microphone stops: the view it belongs to is closed
-        if self._watchdog is not None:
-            self._watchdog.cancel()
         self.session.changed.set()  # wakes the render thread so it sees the flag
+        self.session.urgent.set()  # wakes the render thread if it is in the frame-rate cap wait
         if self._thread.is_alive() and threading.current_thread() is not self._thread:
             self._thread.join(timeout=5)
         self._put(jpeg(compose(

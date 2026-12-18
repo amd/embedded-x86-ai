@@ -123,10 +123,12 @@ class DemoPage:
         self._actions: dict[str, Callable[[str], None]] = {}
         self._take_sound: Callable[[int, int], object] | None = None
         self._sounds: set = set()  # the sounds browsers send now
+        self._stream_sockets: set[socket.socket] = set()  # active /picture stream sockets
         self._changed = threading.Condition()
         page = self
 
         class Handler(BaseHTTPRequestHandler):
+            timeout = 30.0
             def do_GET(self) -> None:
                 parts = urlsplit(self.path)
                 prefix = f"/{page.token}/"
@@ -145,8 +147,10 @@ class DemoPage:
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 sent = 0
+                connection = self.connection
                 with page._changed:
                     page.streams += 1
+                    page._stream_sockets.add(connection)
                 # What stands between two frames: the line that separates them and the head of the
                 # next part. It is sent before the first frame and then at once after each one, not
                 # with the frame that follows. A browser draws a frame when what follows it has
@@ -171,6 +175,9 @@ class DemoPage:
                             return
                 except OSError:
                     return  # the page that was reading went away
+                finally:
+                    with page._changed:
+                        page._stream_sockets.discard(connection)
 
             def _act(self, query: dict) -> None:
                 action = (query.get("action") or [""])[0]
@@ -283,7 +290,10 @@ class DemoPage:
             if self.closed:
                 return
             self.closed = True
+            sockets = tuple(self._stream_sockets)
             self._changed.notify_all()
         self.end_sounds()
         self._server.shutdown()
         self._server.server_close()
+        for connection in sockets:
+            _shut(connection)

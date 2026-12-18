@@ -455,45 +455,52 @@ class DemoStack:
 
         settings = load_settings()
         self.begin(say)
-        began = time.perf_counter()
-        self.server = GemmaServer(self.log_dir, settings=settings).start()
-        self.registry.note("Gemma server", self.server.pid)
-        self.client = GemmaClient(self.server.base, settings)
-        say(f"Gemma 4 server at {self.server.base} after {time.perf_counter() - began:.1f} s; log {self.server.log_path}")
-        # The first request of every request slot pays for the instructions being read into the
-        # model: here, not at the user's first command (GemmaClient.warm_up).
-        say(f"Gemma 4 warmed up, one clip of silence per request slot, {self.client.warm_up():.1f} s")
-        began = time.perf_counter()
-        self.sam3 = Sam3Outlines()
-        self.registry.note("SAM 3 worker", self.sam3.pid)
-        say(f"SAM 3 worker ready after {time.perf_counter() - began:.1f} s")
-        began = time.perf_counter()
-        checkpoint, policy, pre, post = _load_policy()
-        say(f"SmolVLA {checkpoint.name} loaded after {time.perf_counter() - began:.1f} s")
-        began = time.perf_counter()
-        # The horizon only sets the simulator's truncation flag; room for several commands.
-        self.env = create_policy_environment(
-            "sapien",
-            horizon=self.steps_per_pick * len(BIN_CUBE_COLORS) * self.layouts_per_scene,
-            task_mode=THREE_CUBE_TASK,
-        )
-        self.registry.note("SAPIEN scene", self.env.pid)
-        self.scene = PickPlaceScene(
-            self.env, policy, pre, post, pictures=self.pictures, sam3=self.sam3,
-            steps_per_pick=self.steps_per_pick, give_up_after=self.give_up_after, act=_action, record=False,
-        )
-        self.scene.start_layout(self.seed, self.seed)
-        say(f"SAPIEN scene, layout seed {self.seed}, after {time.perf_counter() - began:.1f} s")
-        # The first run of SAM 3 and of SmolVLA is slow: here, not at the user's first command.
-        warmed = self.warmed = self.scene.warm_up()
-        say(
-            f"SAM 3 warmed up with one outline of both cameras, {warmed['sam3']:.1f} s; "
-            f"SmolVLA with one plan, {warmed['smolvla']:.1f} s"
-        )
-        # A typed sentence is its own words: the request ends when Gemma has written the call.
-        self.session = DemoSession(
-            self.scene, lambda sentence: self.client.parse(sentence, words=False), seed=self.seed
-        ).start()
+        try:
+            began = time.perf_counter()
+            self.server = GemmaServer(self.log_dir, settings=settings).start()
+            self.registry.note("Gemma server", self.server.pid)
+            self.client = GemmaClient(self.server.base, settings)
+            say(f"Gemma 4 server at {self.server.base} after {time.perf_counter() - began:.1f} s; log {self.server.log_path}")
+            # The first request of every request slot pays for the instructions being read into the
+            # model: here, not at the user's first command (GemmaClient.warm_up).
+            say(f"Gemma 4 warmed up, one clip of silence per request slot, {self.client.warm_up():.1f} s")
+            began = time.perf_counter()
+            self.sam3 = Sam3Outlines()
+            self.registry.note("SAM 3 worker", self.sam3.pid)
+            say(f"SAM 3 worker ready after {time.perf_counter() - began:.1f} s")
+            began = time.perf_counter()
+            checkpoint, policy, pre, post = _load_policy()
+            say(f"SmolVLA {checkpoint.name} loaded after {time.perf_counter() - began:.1f} s")
+            began = time.perf_counter()
+            # The horizon only sets the simulator's truncation flag; room for several commands.
+            self.env = create_policy_environment(
+                "sapien",
+                horizon=self.steps_per_pick * len(BIN_CUBE_COLORS) * self.layouts_per_scene,
+                task_mode=THREE_CUBE_TASK,
+            )
+            self.registry.note("SAPIEN scene", self.env.pid)
+            self.scene = PickPlaceScene(
+                self.env, policy, pre, post, pictures=self.pictures, sam3=self.sam3,
+                steps_per_pick=self.steps_per_pick, give_up_after=self.give_up_after, act=_action, record=False,
+            )
+            self.scene.start_layout(self.seed, self.seed)
+            say(f"SAPIEN scene, layout seed {self.seed}, after {time.perf_counter() - began:.1f} s")
+            # The first run of SAM 3 and of SmolVLA is slow: here, not at the user's first command.
+            warmed = self.warmed = self.scene.warm_up()
+            say(
+                f"SAM 3 warmed up with one outline of both cameras, {warmed['sam3']:.1f} s; "
+                f"SmolVLA with one plan, {warmed['smolvla']:.1f} s"
+            )
+            # A typed sentence is its own words: the request ends when Gemma has written the call.
+            self.session = DemoSession(
+                self.scene, lambda sentence: self.client.parse(sentence, words=False), seed=self.seed
+            ).start()
+        except BaseException:
+            try:
+                self.close(lambda _: None)
+            except Exception:
+                logger.exception("cleanup after failed DemoStack.start failed")
+            raise
         return self
 
     def listen(self, device=None, wait_s: float = 10.0) -> bool:
@@ -532,6 +539,11 @@ class DemoStack:
         # why it does not.
         error = listener.error if listener.opened.wait(wait_s) else f"not opened within {wait_s:.0f} s"
         if error is not None:
+            try:
+                listener.stop()
+            except Exception:
+                logger.exception("stopping failed microphone listener")
+            session.hear_browser = None
             session.microphone_failed(error)
             return False
         session.microphone_opened(listener.sound)

@@ -542,17 +542,41 @@ def test_listening_asked_for_again_opens_no_second_microphone(monkeypatch, first
             return self
 
         def stop(self) -> None:
-            pass
+            stopped.append(True)
 
+    stopped = []
     monkeypatch.setattr(microphone, "Listener", Listener)
     _, _, session = _session()
     stack = DemoStack()
     stack.session, stack.client = session, object()
     try:
         assert stack.listen() is (first_error is None)
+        if first_error is not None:
+            assert stopped == [True]
         assert stack.listen() is True
         assert len(started) == listeners
     finally:
+        session.close()
+
+
+def test_the_view_draws_voice_updates_without_spawning_watchdog_timer_threads():
+    """Repeated microphone-level redraws must not spawn per-frame Timer threads."""
+    from so101_smolvla_sam3.demo_view import DemoView
+
+    _, _, session = _session()
+    view = DemoView(session, fps=100.0)
+    try:
+        view.show()
+        before = threading.active_count()
+        for _ in range(10):
+            view.drawn.clear()
+            session.on_level(0.5, True)
+            assert view.drawn.wait(5)
+        after = threading.active_count()
+        assert after <= before
+        assert not any(isinstance(t, threading.Timer) for t in threading.enumerate())
+    finally:
+        view.close()
         session.close()
 
 

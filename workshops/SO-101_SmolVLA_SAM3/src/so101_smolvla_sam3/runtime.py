@@ -44,16 +44,25 @@ def run_policy_episode(ticks: int, cube_xy: tuple[float, float]) -> dict:
     infer.start()
     render.start()
     control.start()
-    control.join()
-    stop.set()
-    state_ready.set()
-    frame_ready.set()
-    render.join()
-    infer.join()
-    cube = _array(state_mem, STATE_N, np.float64)[6:9].copy()
-    for mem in (state_mem, action_mem, frame_mem):
-        mem.close()
-        mem.unlink()
+    try:
+        control.join()
+    finally:
+        stop.set()
+        state_ready.set()
+        frame_ready.set()
+        action_ready.set()
+        for proc in (control, render, infer):
+            proc.join(timeout=5.0)
+            if proc.is_alive():
+                proc.terminate()
+                proc.join(timeout=5.0)
+            if proc.is_alive():
+                proc.kill()
+                proc.join()
+        cube = _array(state_mem, STATE_N, np.float64)[6:9].copy()
+        for mem in (state_mem, action_mem, frame_mem):
+            mem.close()
+            mem.unlink()
     return {"final_cube": cube.tolist(), "ticks": ticks}
 
 
@@ -73,6 +82,8 @@ def _control(state_name, action_name, state_ready, action_ready, stop, ticks, cu
     holds = 0
     try:
         action_ready.wait()
+        if stop.is_set():
+            return
         for step in range(ticks):
             started = time.perf_counter()
             if action[-1] > seen:
@@ -154,6 +165,8 @@ def _infer(state_name, frame_name, action_name, frame_ready, action_ready, stop)
             action[-1] = sequence
             action_ready.set()
     finally:
+        stop.set()
+        action_ready.set()
         state_mem.close()
         frame_mem.close()
         action_mem.close()

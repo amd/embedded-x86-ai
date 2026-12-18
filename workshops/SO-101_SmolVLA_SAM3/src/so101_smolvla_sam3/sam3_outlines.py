@@ -29,6 +29,7 @@ import numpy as np
 
 from so101_smolvla_sam3.bin_layouts import BIN_CUBE_COLORS
 from so101_smolvla_sam3.policy_env import PolicyObservation
+from so101_smolvla_sam3.process_lifetime import TERM_WAIT_S
 from so101_smolvla_sam3.sapien_config import IMAGE_SHAPE, OUTLINE_CODES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -256,5 +257,11 @@ class Sam3Outlines:
     def _terminate(self) -> None:
         if self._process.poll() is None:
             self._process.terminate()
-        self._process.wait()
+            try:
+                self._process.wait(timeout=TERM_WAIT_S)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+        else:
+            self._process.wait()
         self._closed = True

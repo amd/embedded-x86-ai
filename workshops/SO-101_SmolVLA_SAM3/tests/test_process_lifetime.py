@@ -197,10 +197,44 @@ def test_end_process_says_how_it_ended_a_process():
     part = sleeper()
     try:
         assert end_process(part.pid) == "ended"
+        assert end_process(part.pid) == "gone"  # already a zombie before wait()
         part.wait(timeout=EVENT_S)
         assert end_process(part.pid) == "gone"  # reaped: no such process
     finally:
         kill_quietly(part.pid)
+
+
+def test_open_meters_detaches_child_so_exiting_it_leaves_no_zombie():
+    """A detached meters process launched via open_meters() is not a direct child of the caller, so
+    when it exits on its own (e.g. user clicks close) it is reaped by init and never becomes a zombie."""
+    import tempfile
+    from pathlib import Path
+    from so101_smolvla_sam3.utilization_meters import open_meters
+
+    cache = Path(__file__).resolve().parents[1] / ".pytest_cache"
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as work:
+        fake = Path(work) / "fake-meters.sh"
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            'echo "shown pid=$$ window=1 display=:0 renderer=software host=test log=/tmp/l lock=/tmp/k"\n'
+            "exec sleep 60\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        facts = open_meters(launcher=fake)
+    pid = facts["pid"]
+    try:
+        # Must NOT be a direct child of this process (PPid != os.getpid()).
+        status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+        ppid = next(int(line.split()[1]) for line in status.splitlines() if line.startswith("PPid:"))
+        assert ppid != os.getpid()
+        assert end_process(pid) == "ended"
+        # Because init owns it (not this process), waitpid raises ChildProcessError.
+        with pytest.raises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+    finally:
+        kill_quietly(pid)
 
 
 # ---- the demo's start ends what is left -----------------------------------------------------------

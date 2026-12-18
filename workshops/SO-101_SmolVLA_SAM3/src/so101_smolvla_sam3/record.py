@@ -101,7 +101,8 @@ def _write_clip(frames: Iterable[np.ndarray], path: Path) -> None:
         [
             "ffmpeg", "-y", "-loglevel", "error",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", "30", "-i", "-",
-            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path),
+            "-c:v", "libx264", "-preset", "ultrafast", "-threads", os.environ.get("FFMPEG_THREADS", "4"),
+            "-pix_fmt", "yuv420p", str(path),
         ],
         stdin=subprocess.PIPE,
     )
@@ -115,7 +116,10 @@ def _write_clip(frames: Iterable[np.ndarray], path: Path) -> None:
                 )
             proc.stdin.write(np.ascontiguousarray(frame).tobytes())
     finally:
-        proc.stdin.close()
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
         status = proc.wait()
     if status != 0:
         raise RuntimeError(f"ffmpeg failed for {path}")

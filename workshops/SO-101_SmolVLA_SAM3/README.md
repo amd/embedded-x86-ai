@@ -130,15 +130,11 @@ skips stage 1.
 The first layout of the run of 2026-11-22, 17:12, with the fast SAM 3
 (`vla_testing/random-three-cubes-sapien-others-painted-sam3-fast-20261122-171213`,
 seed 0, the cubes commanded as colours in the order blue, red, green, all
-three placed). The moving picture is the run's video at 1280 pixels wide and
-10 frames per second; on GitHub a click on it pauses and resumes it. The
-video itself, 1920 pixels wide at 30 frames per second, is
+three placed). The run's video, 1920 pixels wide at 30 frames per second, is
 [media/three-cubes-sam3-fast/seed-00000-feeds.mp4](media/three-cubes-sam3-fast/seed-00000-feeds.mp4);
 GitHub shows no player for a video file in a repository, only a download.
 
-![The three-cube run, seed 0: both cameras, SAM 3's outlines and the pictures given to SmolVLA](media/three-cubes-sam3-fast/seed-00000-feeds.gif)
-
-Each row is one camera, top and wrist, with three pictures: the scene as the
+Each row of that video is one camera, top and wrist, with three pictures: the scene as the
 camera takes it at every step; the outlines SAM 3 gave when SmolVLA last
 planned, tinted by what was done with each (target, painted over, not used);
 and the picture SmolVLA was given. The caption carries the command. The run
@@ -447,7 +443,7 @@ The `igpu` voice backend is on another release because it is not a Python packag
 
 ### The main environment, `.venv`, and the voice path
 
-The pins come from the [ROCm 10.1.0 pip install](https://rocm.docs.amd.com/en/docs-10.1.0/install/rocm.html) and the [PyTorch for ROCm 10.1.0](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html?rocm-ver=10.1.0) page for gfx1151. The constraint file keeps those wheels when LeRobot is installed.
+The pins come from the [ROCm 10.1.0 install page](https://rocm.docs.amd.com/en/docs-10.1.0/install/rocm.html) and the [PyTorch for ROCm 10.1.0](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html?rocm-ver=10.1.0) page for gfx1151. The constraint file keeps those wheels when LeRobot is installed.
 
 `make setup` runs these steps, each a make target of its own that skips what is done:
 
@@ -668,7 +664,7 @@ place: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 | FastFlowLM and its Gemma 4 build (the `npu` backend) | an AMD project (`github.com/ROCm/FastFlowLM`), so not counted as other people's material here. Its licence file was not read here | – |
 | llama.cpp, at the commit of `configs/models.toml` | MIT | `third_party/llama.cpp/LICENSE` |
 | Silero VAD 6.2.3, ONNX Runtime, sounddevice | MIT | package metadata |
-| PySide6-Essentials (the utilization table) | LGPL-3.0-only, or GPL-2.0-only, or GPL-3.0-only | package metadata |
+| PySide6-Essentials (the utilization table) | the Qt project's open-source terms for the Python bindings, a copyleft licence; the exact versions are in the package's own licence files | package metadata |
 
 Two things follow for this repository. The files named in
 `THIRD_PARTY_NOTICES.md` stay under their own licences: the BSD 3-Clause of
@@ -688,8 +684,8 @@ of the table above and one group of files in this repository.
   `src/so101_smolvla_sam3/sapien_stack_env.py` for the stacking scenes, and through
   the simulator's `so101_sim/tasks/place.py` for the bin scenes, the
   three-cube scene of the use case among them. No file of ManiSkill is in
-  this repository. The two recordings in `media/three-cubes-sam3-fast/` are
-  recordings of such a scene. The model file carries no licence note of its
+  this repository. The recording in `media/three-cubes-sam3-fast/`
+  (`seed-00000-feeds.mp4`) is a recording of such a scene. The model file carries no licence note of its
   own; whether "the assets" of ManiSkill's statement includes it, and what
   that means for this use, was not settled here.
 - **The test voice's recordings, LFM Open License v1.0 (commercial use
@@ -707,7 +703,7 @@ of the table above and one group of files in this repository.
   The readiness check that the demo notebook runs before it starts asks for
   them too, so the demo does not start without them, although it plays none:
   it listens to the microphone. Until 2026-12-14 the test voice was
-  espeak-ng (GPL version 3 or later), a system package called at every run;
+  espeak-ng (a free speech synthesiser under a copyleft licence), a system package called at every run;
   nothing of it is used any more.
 
 ## References

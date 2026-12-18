@@ -13,10 +13,6 @@ This package contains a robot description (MJCF) of the [The Robot Studio SO101 
 RT Robotics]. It is derived from the [publicly available
 MJCF](https://github.com/TheRobotStudio/SO-ARM100/blob/608122e9ac330a753735f2e18aee73338e9ac407/Simulation/SO101/so101_new_calib.xml#L1).
 
-<p float="left">
-  <img src="so101.png" width="400">
-</p>
-
 ## MJCF derivation steps
 
 1. Copied `so101_new_calib.xml` (commit SHA aec17bbc256d1a7342d53aaa4950595d4c30b40d).

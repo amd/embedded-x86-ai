@@ -270,7 +270,7 @@ def test_the_readme_says_no_sentence_twice_gives_gemmas_model_one_size_and_the_l
     assert twice == [] and len(sizes) == 1 and old_launcher == []
 
     # The check finds each of the three in a text that has it.
-    pins = "The pins come from the ROCm 10.1.0 pip install and the PyTorch for ROCm 10.1.0 page for gfx1151."
+    pins = "The pins come from the ROCm 10.1.0 install page and the PyTorch for ROCm 10.1.0 page for gfx1151."
     wrong = (f"### A heading\n\n{pins} The constraint file keeps them.\n\n{pins} `make setup` keeps its status.\n\n"
              "Gemma 4's model 8.5 GB. | its Gemma 4 model in `~/.config/flm/models` (9 GB; more |\n\n"
              "`notebooks/run_notebooks.sh` registers its kernel and starts JupyterLab there.\n")

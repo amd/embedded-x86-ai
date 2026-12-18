@@ -24,8 +24,12 @@ and 4.
   commit, file by file, by git's content hash.
   - When the folder was added (commit `d0cdaca`), 25 of its 28 files were
     identical to Menagerie's: the 19 mesh files, `CHANGELOG.md`, `LICENSE`,
-    `README.md`, `scene.xml`, `scene_box.xml` and `so101.png`. They still
-    are.
+    `README.md`, `scene.xml`, `scene_box.xml` and `so101.png`.
+  - On 2026-12-18 `so101.png` was removed. Nothing in the workshop loads it;
+    it was a picture in `README.md` only. The picture line in `README.md`
+    was removed with it, so that file is no longer identical to Menagerie.
+    The mesh files, `CHANGELOG.md`, `LICENSE`, `scene.xml` and
+    `scene_box.xml` are still identical to Menagerie.
   - `so101.xml` already differed from Menagerie's when it was added, and was
     changed again in commits `80a4ec2` (the wrist camera and its holder) and
     `1766023` (joint ranges, the actuators' force range).
@@ -127,8 +131,9 @@ and 4.
 
 ## 5. Recordings of the simulated scene: an open question
 
-- **Files:** `media/three-cubes-sam3-fast/seed-00000-feeds.gif` and
-  `seed-00000-feeds.mp4`, shown in `README.md`.
+- **Files:** `media/three-cubes-sam3-fast/seed-00000-feeds.mp4`, linked from
+  `README.md`. The preview `seed-00000-feeds.gif` was removed on 2026-12-18.
+  Nothing in the workshop loads it.
 - **What they are:** recordings made by this workshop's own runner of its
   three-cube scene in the SAPIEN twin. They are this workshop's work.
 - **What the scene is built from**, none of it stored in this repository:
